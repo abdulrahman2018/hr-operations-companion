@@ -1,18 +1,35 @@
 # HR Management System
 
-A local HR system (also branded **PayCare** / HR Ops in payroll and password docs) for employees, departments, team leaders, lines of business, weekly schedules, named and open schedule exchanges, attendance, Egyptian leave, people operations (including grievances, sites, workforce planning, equipment, cases, and schedule templates), external-person enrollment documents, payroll, payslips, reconciliation, notifications, and reports. The React interface talks to a Flask API. With `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` set, operational data for this build is stored in the Supabase project `sazvbqyolopuvhxhvaom`: Auth, the shared directory, team leaders, departments, schedules and marketplace swaps, attendance punches, leave, payroll (`payroll_periods` / `payroll_records`), allowances, lines of business, notifications, company settings, people-module records, enrollment/document checklists, corrections, door punches, Excel imports, and user / registration provisioning. SQLite at `backend/database/hr_system.db` remains for automated tests (`TESTING=1`), the session user row, optional local-only fallbacks when Supabase keys are missing, and historical reference. It is no longer the production write path for those modules.
+A local HR system (also branded **PayCare** / HR Ops in payroll and password docs) for employees, departments, team leaders, lines of business, weekly schedules, the company workforce calendar (Super Admin–only schedule control), named and open schedule exchanges, attendance, Egyptian leave, people operations (including grievances, sites, workforce planning, equipment, cases, and schedule templates), external-person enrollment documents, payroll, payslips, reconciliation, notifications, and reports. The React interface talks to a Flask API. With `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` set, operational data for this build is stored in the Supabase project `sazvbqyolopuvhxhvaom`: Auth, the shared directory, team leaders, departments, schedules and marketplace swaps, attendance punches, leave, payroll (`payroll_periods` / `payroll_records`), allowances, lines of business, notifications, company settings, people-module records, enrollment/document checklists, corrections, door punches, Excel imports, and user / registration provisioning. SQLite at `backend/database/hr_system.db` remains for automated tests (`TESTING=1`), the session user row, optional local-only fallbacks when Supabase keys are missing, and historical reference. It is no longer the production write path for those modules.
 
 Staff sign in through Supabase Auth. An agent signs in with an HR ID. A team leader signs in with their full name. A new account receives a random temporary password, and the first sign-in stops until that person chooses a different password. The temporary password is not derived from the person's name. The browser never sees the internal Auth email. A local username can still sign in against SQLite when that identifier has no Supabase account. A known Supabase account with the wrong password stays rejected and does not fall through to the local password. The role comes from `user_roles`. Only HR ID `100045072` may hold the exclusive Super Admin role (enforced in Flask and by a Supabase trigger). Flask keeps a local user row for the session cookie and stores a random hash there. That hash is not the password the person typed, and sign-in does not copy the employee into SQLite.
 
-The **Schedules** page reads `weekly_schedules_12h` and saves edits to `weekly_schedules`. Each agent already has seven rows, Saturday through Friday, one shift type for the week, and one day off. The two shift labels are `02:00 PM–11:00 PM` and `08:00 PM–05:00 AM`. Saving a week is refused when the same agent would have less than 12 hours between shifts, including the gap from Friday night into Saturday. Agents and team leaders can also request or apply **schedule exchanges** (day / off / both) through `schedule_swap_requests`; see Step 11. A Super Admin or HR Admin sees every agent. A team leader sees the people on their team. An employee sees their own row. When Supabase is configured, check-in, lateness, absences, and overtime use the shared weekly roster (or **Late after** in Settings when that person has no week saved), and punches are written to `attendance_records`. Older SQLite punches are not shown on the shared Attendance page.
+The **Schedules** page reads `weekly_schedules_12h` and saves edits to `weekly_schedules`. Each agent on the roster has seven rows, Saturday through Friday, one shift type for the week, and one day off. The two shift labels are `02:00 PM–11:00 PM` and `08:00 PM–05:00 AM`. Saving a week is refused when the same agent would have less than 12 hours between shifts, including the gap from Friday night into Saturday. A Super Admin or Team Leader can **add an existing directory agent** (by saved HRID / account) onto the weekly roster or **remove** them from it without deleting the employee record; see Step 11. Agents and team leaders can also request or apply **schedule exchanges** (day / off / both) through `schedule_swap_requests`. A Super Admin or HR Admin sees every agent. A team leader sees the people on their team. An employee sees their own row. When Supabase is configured, check-in, lateness, absences, and overtime use the shared weekly roster (or **Late after** in Settings when that person has no week saved), and punches are written to `attendance_records`. Older SQLite punches are not shown on the shared Attendance page.
 
 Employees can submit a registration from the sign-in page. It stays pending and has no access until a Super Admin approves it as an employee account. Nobody can register themselves as an administrator. The first Super Admin is still created with a setup command, and every local password is hashed before it is stored.
 
 This copy can be shown to an authorised VXI HR or HRIS team as a local evaluation of an Egypt operations companion that would sit beside Workday. VXI has not approved it, and Workday is not connected. The direction, the gaps, and the order of later work are in [Evaluation direction for VXI Egypt](#evaluation-direction-for-vxi-egypt). No VXI screen, site, client, probation date, or contract-renewal date was added for that review.
 
-## Recent changes (30 November – 6 December 2026)
+## Recent changes (30 November – 7 December 2026)
 
 ### Added
+
+- **Weekly roster membership (add / remove existing agents)** — on **Schedules**, a Super Admin or Team Leader can put a directory employee who already has an account or HRID onto the weekly roster, or take them off it, without creating or deleting the employee record.
+  - **UI:** **Add agent to roster** (page header and Weekly roster panel) opens a search of people who are in `employees` but have no `weekly_schedules` rows; exact HRID entry is also supported. Each roster row has **Remove** with a confirm dialog.
+  - **Defaults when adding:** afternoon shift `14:00–23:00` (`02:00 PM–11:00 PM`) or night `20:00–05:00` (`08:00 PM–05:00 AM`), with a chosen day off (Friday by default). The 12-hour rest rule is checked before insert.
+  - **APIs** (Flask role `super_admin` or `team_leader` only; team leaders are limited to their own team):
+    - `GET /api/schedules/supabase/candidates?search=` — active employees not already on the roster
+    - `POST /api/schedules/supabase/members` — body `{ employee_id }` or `{ hrid }`, optional `template` / `rest_weekday`; inserts seven `weekly_schedules` rows
+    - `DELETE /api/schedules/supabase/members/<employee_id>` — deletes that agent’s schedule rows only; blocked while open named swaps (`pending_tl` / `awaiting_peer`) exist
+  - **Service:** `list_roster_candidates`, `add_roster_member`, `remove_roster_member` in `backend/app/services/supabase_schedules.py`; routes in `backend/app/routes/schedules.py`.
+  - HR Admin can still edit weeks and run exchanges/import for people already on the roster, but cannot add or remove roster membership.
+
+- **Company Workforce Calendar** — new module at `/workforce-calendar` (API `/api/workforce-calendar/*`). Coexists with existing **Schedules** / `weekly_schedules`; does not replace them or change attendance/payroll/leave.
+  - **Permission model:** only Flask role `super_admin` can create/edit/publish/unpublish/cancel schedules, manage activities, decide change requests (with explicit `apply_change`), add departments/job titles/templates, and view company reports/audit. HR Admin, Team Leader, and employees are **read-only** for schedules (own published rows + own requests/activities).
+  - **Pages:** Company Overview, Management Schedule, Department Schedules, Meetings & Activities, My Schedule, Schedule Change Requests, Schedule Reports.
+  - **Supabase migration** `supabase/migrations/202612070001_company_workforce_calendar.sql` (**applied**): `job_titles`, `company_schedules`, `company_schedule_activities`, `company_schedule_activity_participants`, `company_schedule_change_requests`, `company_schedule_templates`, `company_schedule_audit_logs`, plus seed job titles and optional departments; RLS enabled (service-role Flask writes; authenticated clients read-scoped).
+  - **Auth tests:** `backend/tests/test_workforce_calendar_auth.py`.
+  - Approving a change request does **not** mutate the schedule unless Super Admin sets `apply_change: true`.
 
 - **Supabase operational cutover (Flask + PostgreSQL)** — when `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are set (and `TESTING` is off), these modules persist in the live project `sazvbqyolopuvhxhvaom` instead of SQLite:
 
@@ -20,7 +37,8 @@ This copy can be shown to an authorised VXI HR or HRIS team as a local evaluatio
   | --- | --- | --- |
   | Shared helpers / UUID guards | `supabase_repo.py`, `remote_identity.py` | — |
   | Employees / team leaders / directory | `remote_hr.py`, Excel via `remote_excel.py` | `employees`, `team_leaders`, `departments`, Storage `employee-photos` |
-  | Weekly roster | remote schedule paths in `remote_hr` / `supabase_schedules.py` | `weekly_schedules`, view `weekly_schedules_12h` |
+  | Weekly roster (+ add/remove membership) | `supabase_schedules.py` (`list_supabase_schedules`, `add_roster_member`, `remove_roster_member`, …) | `weekly_schedules`, view `weekly_schedules_12h` |
+  | Company Workforce Calendar | `workforce_calendar.py` | `company_schedules`, `company_schedule_activities`, `company_schedule_change_requests`, `job_titles`, audit/templates |
   | Schedule exchanges (named + marketplace) | `schedule_swaps.py`, `schedule_marketplace.py` | `schedule_swap_requests`, `schedule_swap_matches` |
   | External person enrollment | `enrollment_documents.py` | external-person / checklist tables, Storage `external-person-documents` |
   | Attendance punches | `remote_attendance.py` | `attendance_records` |
@@ -73,6 +91,7 @@ This copy can be shown to an authorised VXI HR or HRIS team as a local evaluatio
 - Live Supabase policy JSON for overtime multipliers can still show stale 1.5 / 1.75 values; the calculator uses the hardcoded Law 14/2025 rates in `egypt_payroll.py` and does not read those JSON settings.
 - SI caps / tax brackets remain compiled constants (not gazette-loaded verified tables). NOSI / licensed accountant certification of live rates is still required before bank pay.
 - Schedule swaps and marketplace require Supabase. Marketplace matching is department-scoped (same `department_id` company-wide) on the weekly roster model; cross-department and calendar-date-only swaps are not built.
+- Adding someone to the weekly roster does not create an employee or login; the person must already exist in the directory. Removing them from the roster does not delete the employee. New employee creates still do not auto-seed seven schedule rows.
 - Enrollment document checklists are an operational control, not a legal-compliance certificate; HR must confirm mandatory items against current Egyptian labour / SI practice and company policy.
 - Concurrency is improved for leave decisions and payroll lifecycle races; large payroll batches still run in-request (no production worker soak), and the UI does not yet subscribe to Supabase Realtime (notifications poll ~45s).
 - SQLite backups via `/api/backups` still copy the local file for recovery drills; they are **not** a substitute for Supabase project backups.
@@ -92,7 +111,8 @@ This copy can be shown to an authorised VXI HR or HRIS team as a local evaluatio
 - Departments, with a manager, member counts, and assignment.
 - Team leaders, kept separate from departments. Every employee must have an active team leader, and every change stores a reason and a history. A review API lists unassigned employees and departments whose names collide with team-leader names; that review has no screen yet.
 - Employees, with generated IDs (new remote creates use `HR-######` HRIDs), optional unique BP ID, optional Supabase directory employee id, photos, search, filters, CSV export, and Excel import. An identity-link table maps a local employee to a BP ID and an optional directory UUID. Employee updates can use optimistic `row_version` concurrency when the remote guard path is engaged.
-- A Saturday–Friday roster on **Schedules**, loaded from Supabase, with agent and HR ID search, a shift filter, an agent count, an entry count, inline edit for administrators, a 12-hour rest check, and an Excel download. The download and the table use the same role limit as the page.
+- A Saturday–Friday roster on **Schedules**, loaded from Supabase, with agent and HR ID search, a shift filter, an agent count, an entry count, inline edit for administrators and team leaders, a 12-hour rest check, and an Excel download. The download and the table use the same role limit as the page. Only people with `weekly_schedules` rows appear in the table.
+- **Roster membership** on the same page: Super Admin or Team Leader can **Add agent to roster** (search existing directory people / exact HRID, choose default shift and day off) or **Remove** an agent (deletes schedule rows only). APIs: `/api/schedules/supabase/candidates`, `POST` / `DELETE` `/api/schedules/supabase/members...`.
 - **Named schedule exchanges** on the same page: request or apply a day / off / both swap between two teammates (single day, selected days, or full week). Agent requests need team-leader forward and peer agreement before `weekly_schedules` changes; a team leader or admin can apply immediately. Stored in Supabase `schedule_swap_requests` with `channel=named`.
 - **Open Schedule Exchange Marketplace** on the same page: publish without choosing a teammate, automatic eligibility matching, Team Leader approval queue, 4-hour expiry countdown (backend authoritative), cancel before approval. Matches stored in `schedule_swap_matches`.
 - The older local schedule store, kept for tests and offline fallback. When Supabase is configured, attendance compares punches with the shared weekly roster. Overnight shifts such as 3:00 PM to 12:00 AM remain valid.
@@ -330,9 +350,9 @@ Change the password later from **My profile**: enter the current password, enter
 
 | Role | What that person can open |
 | --- | --- |
-| Super Admin | Everything, including lines of business, users, applications, settings, leave policy, early leave decisions, creating team leaders, and database backups through the API. Only HR ID `100045072` may hold this role |
-| HR Admin | Employees, departments, team-leader assignment, schedules, attendance, ordinary leave decisions, the people pages, the payroll desk (including accountant approval when they did not approve the row), allowances, reconciliation, the discrepancy center, and reports |
-| Team Leader | Own dashboard, own profile when an employee row is linked, own payslip, Employees limited to that leader's team with salary and home address hidden, the team's weekly roster, the team's attendance and leave lists, the leave calendar, expenses, self-service, the manager desk, and their own notifications |
+| Super Admin | Everything, including lines of business, users, applications, settings, leave policy, early leave decisions, creating team leaders, adding or removing agents on the weekly roster, and database backups through the API. Only HR ID `100045072` may hold this role |
+| HR Admin | Employees, departments, team-leader assignment, schedules (edit / exchange / import for people already on the roster; **not** add/remove roster membership), attendance, ordinary leave decisions, the people pages, the payroll desk (including accountant approval when they did not approve the row), allowances, reconciliation, the discrepancy center, and reports |
+| Team Leader | Own dashboard, own profile when an employee row is linked, own payslip, Employees limited to that leader's team with salary and home address hidden, the team's weekly roster (including add/remove membership for their own team), named exchanges and marketplace actions for the team, the team's attendance and leave lists, the leave calendar, expenses, self-service, the manager desk, and their own notifications |
 | Employee | Own dashboard, own profile, own payslip, own attendance, own weekly schedule, own leave, the leave calendar, expenses, self-service, and their own notifications |
 
 The sidebar hides links the role cannot use. A Team Leader and an Employee also see **My Profile** in the sidebar. A Super Admin and an HR Admin open **My profile** from the account menu. The API checks the role from the session on every request. Sending a role from the browser does not grant access. Salary is included for administrators and on an employee's own profile. It is left out of a team leader's directory, the manager desk, and activity text. A Team Leader can open Employees and sees only the people on their team. They are refused on the payroll desk, users, reports, and settings, and can open only their own payslip. An Employee is refused on those screens and on Manager, with the same payslip limit. An HR Admin is refused on Lines of business, Users, Applications, and Settings, and cannot decide annual or casual leave for someone who has been here less than six months.
@@ -468,13 +488,33 @@ Open **Users**. This page is Super Admin only.
 
 ## Step 11. Read and edit the weekly roster
 
-Open **Schedules**. The page loads the saved Supabase roster. It does not ask you to type the 33 agents again.
+Open **Schedules**. The page loads the saved Supabase roster for people who already have `weekly_schedules` rows. Directory employees without those rows do not appear until someone adds them (below).
 
-The two cards show how many agents are in the roster the signed-in person is allowed to see, and how many schedule entries came back. An administrator sees 33 agents and 231 entries, seven days each. A team leader or employee sees a smaller count. The table columns are HR ID, employee name, then Saturday through Friday. A working day shows a label such as `02:00 PM–11:00 PM` or `08:00 PM–05:00 AM`. A rest day shows **Day off**.
+The two cards show how many agents are in the roster the signed-in person is allowed to see, and how many schedule entries came back. An administrator typically sees on the order of 33 agents and 231 entries (seven days each); that count grows when agents are added. A team leader or employee sees a smaller count. The table columns are HR ID, employee name, then Saturday through Friday. A working day shows a label such as `02:00 PM–11:00 PM` or `08:00 PM–05:00 AM`. A rest day shows **Day off**.
 
 Anyone who can open the page can search and filter the rows they are allowed to see, and can click **Export to Excel**. The workbook `weekly-schedules.xlsx` has HR ID, employee, and one column per day. The export contains the same people as the table: every agent for an administrator, the team for a team leader, and one row for an employee.
 
-A Super Admin or HR Admin can click **Edit** on a row. The form lists Saturday through Friday. For each day, tick **Day off** or enter a start and an end in 24-hour time. **Save schedule** writes those seven rows back to `weekly_schedules`. The save is refused unless all seven existing days are included, the times are `HH:MM`, and the agent still has at least 12 hours between one shift and the next. The activity log records the agent name and HR ID. The **Edit** button is hidden for a Team Leader or Employee, and the save route rejects them.
+A Super Admin, HR Admin, or Team Leader can click **Edit week** on a row they are allowed to change. The form lists Saturday through Friday. For each day, tick **Day off** or enter a start and an end in 24-hour time. **Save schedule** writes those seven rows back to `weekly_schedules`. The save is refused unless all seven existing days are included, the times are `HH:MM`, and the agent still has at least 12 hours between one shift and the next. The activity log records the agent name and HR ID. The **Edit week** button is hidden for an Employee, and the save route rejects them.
+
+### Add or remove an agent on the weekly roster
+
+Use this when the person **already exists** in the shared directory (employee row / HRID / login). Do **not** use **Add employee** on the Employees page for that case.
+
+**Who can do it:** Super Admin or Team Leader only. A Team Leader may only add or remove people on their own team. HR Admin cannot use these controls.
+
+**Add agent to roster**
+
+1. On **Schedules**, click **Add agent to roster** (header or Weekly roster panel).
+2. Search by name or HRID for people who are active in the directory but not yet on the roster, **or** type the exact saved HRID.
+3. Choose the default shift (`02:00 PM–11:00 PM` or `08:00 PM–05:00 AM`) and the day off (Friday by default).
+4. Click **Add to roster**. The API inserts seven `weekly_schedules` rows and the agent appears in the table. You can then **Edit week** if the times need to change.
+
+**Remove from roster**
+
+1. On a roster row, click **Remove**.
+2. Confirm. The seven schedule rows are deleted. The employee account, HRID, and directory record stay. Open named schedule exchanges for that agent must be resolved or cancelled first.
+
+APIs: `GET /api/schedules/supabase/candidates`, `POST /api/schedules/supabase/members`, `DELETE /api/schedules/supabase/members/<employee_id>`.
 
 ### Exchange schedules (day / off swap)
 
@@ -1082,7 +1122,7 @@ backend/
   app/
     models/          users, employees, identity links, departments, team leaders, lines of business, schedules, attendance, corrections, door punches, leave, holidays, payroll, payroll lines, allowances, reconciliation, notifications, people records (sites, headcount, equipment, cases, grievances, templates, overtime), activity
     routes/          one blueprint per module, all under /api. Includes payroll, schedules/swaps/marketplace, enrollment documents, lines of business, payslip lookup, allowances, reconciliation, notifications, jobs, backups, and attendance door routes
-    services/        business rules plus remote_* writers (payroll, leave, attendance, HR suite, notifications, settings, users, corrections, door, excel), egypt_payroll, pilot_payroll, schedule_swaps, schedule_marketplace, enrollment_documents, payroll_locks, background_jobs, supabase_repo, Auth, roster, backups, reconciliation
+    services/        business rules plus remote_* writers (payroll, leave, attendance, HR suite, notifications, settings, users, corrections, door, excel), egypt_payroll, pilot_payroll, supabase_schedules (roster list/edit/import + add/remove members), schedule_swaps, schedule_marketplace, enrollment_documents, payroll_locks, background_jobs, supabase_repo, Auth, backups, reconciliation
     utils/           validation, CSV, files, pagination
   database/          local hr_system.db for tests / fallback
   backups/           SQLite backup copies when created through the API
@@ -1097,7 +1137,7 @@ frontend/
     components/      sidebar, top bar with notifications, forms, tables, dialogs
     context/         signed-in user, toasts, confirmation
     layouts/         the shell around every signed-in page
-    pages/           one page per module, including DocumentsHub (enrollment), leave, the leave calendar, Applications, expanded people modules (grievances, sites, workforce, equipment, cases, schedule templates), the Supabase roster with named + marketplace exchanges, lines of business, payroll and the agent payslip, allowances, reconciliation, the discrepancy center, Notifications, and the temporary-password gate
+    pages/           one page per module, including DocumentsHub (enrollment), leave, the leave calendar, Applications, expanded people modules (grievances, sites, workforce, equipment, cases, schedule templates), the Supabase roster with add/remove membership + named + marketplace exchanges, lines of business, payroll and the agent payslip, allowances, reconciliation, the discrepancy center, Notifications, and the temporary-password gate
     services/        API client, formatting, and the payslip PDF
     styles/          the navy, white, and cyan theme
 supabase/
