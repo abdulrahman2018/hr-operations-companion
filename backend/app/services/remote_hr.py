@@ -671,7 +671,7 @@ def _photo_upload(file_storage, person_id, folder="employees"):
 
 def create_employee(data, photo_file=None):
     user = _user()
-    if user is None or user.role not in (*ADMIN_ROLES, "team_leader"):
+    if user is None or user.role not in ("super_admin", "team_leader"):
         raise ServiceError("You do not have permission to create shared employee records.", 403)
     from app.services.supabase_api import supabase_request
 

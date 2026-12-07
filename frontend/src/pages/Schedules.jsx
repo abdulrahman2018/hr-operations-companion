@@ -44,11 +44,12 @@ function shiftTone(label) {
 export default function Schedules() {
   const { user } = useAuth();
   const canEdit = user.role === "super_admin" || user.role === "hr_admin" || user.role === "team_leader";
+  const canManageRoster = user.role === "super_admin" || user.role === "team_leader";
   const isAgent = user.role === "employee";
-  return <AgentSchedules canEdit={canEdit} isAgent={isAgent} user={user} />;
+  return <AgentSchedules canEdit={canEdit} canManageRoster={canManageRoster} isAgent={isAgent} user={user} />;
 }
 
-function AgentSchedules({ canEdit, isAgent, user }) {
+function AgentSchedules({ canEdit, canManageRoster, isAgent, user }) {
   const { notify } = useToast();
   const [roster, setRoster] = useState(null);
   const [swaps, setSwaps] = useState(null);
@@ -61,6 +62,17 @@ function AgentSchedules({ canEdit, isAgent, user }) {
   const [swapOpen, setSwapOpen] = useState(false);
   const [swapForm, setSwapForm] = useState(EMPTY_SWAP);
   const [swapBusy, setSwapBusy] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addSearch, setAddSearch] = useState("");
+  const [candidates, setCandidates] = useState([]);
+  const [candidateBusy, setCandidateBusy] = useState(false);
+  const [selectedCandidate, setSelectedCandidate] = useState(null);
+  const [addHrid, setAddHrid] = useState("");
+  const [addTemplate, setAddTemplate] = useState("shift_pm");
+  const [addRestWeekday, setAddRestWeekday] = useState("5");
+  const [addBusy, setAddBusy] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
 
   function load() {
     return Promise.all([
@@ -72,6 +84,70 @@ function AgentSchedules({ canEdit, isAgent, user }) {
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    if (!addOpen || !canManageRoster) return undefined;
+    const handle = setTimeout(() => {
+      setCandidateBusy(true);
+      api
+        .get(`/schedules/supabase/candidates?search=${encodeURIComponent(addSearch.trim())}`)
+        .then((result) => setCandidates(result.data?.items || []))
+        .catch((err) => notify(err.message, "error"))
+        .finally(() => setCandidateBusy(false));
+    }, 250);
+    return () => clearTimeout(handle);
+  }, [addOpen, addSearch, canManageRoster]);
+
+  function openAddAgent() {
+    setAddSearch("");
+    setCandidates([]);
+    setSelectedCandidate(null);
+    setAddHrid("");
+    setAddTemplate("shift_pm");
+    setAddRestWeekday("5");
+    setAddOpen(true);
+  }
+
+  async function submitAddAgent(event) {
+    event.preventDefault();
+    setAddBusy(true);
+    try {
+      const payload = {
+        template: addTemplate,
+        rest_weekday: Number(addRestWeekday),
+      };
+      if (selectedCandidate?.employee_id) payload.employee_id = selectedCandidate.employee_id;
+      else if (addHrid.trim()) payload.hrid = addHrid.trim();
+      else {
+        notify("Choose an agent from the list or type their HRID.", "error");
+        setAddBusy(false);
+        return;
+      }
+      const result = await api.post("/schedules/supabase/members", payload);
+      notify(result.data?.message || "Agent added to the weekly roster.", "success");
+      setAddOpen(false);
+      await load();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setAddBusy(false);
+    }
+  }
+
+  async function confirmRemoveAgent() {
+    if (!removeTarget?.employee_id) return;
+    setRemoveBusy(true);
+    try {
+      const result = await api.delete(`/schedules/supabase/members/${removeTarget.employee_id}`);
+      notify(result.data?.message || "Agent removed from the weekly roster.", "success");
+      setRemoveTarget(null);
+      await load();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setRemoveBusy(false);
+    }
+  }
 
   const rows = (roster?.rows || []).filter((row) => {
     const text = `${row.hrid} ${row.name}`.toLowerCase();
@@ -261,6 +337,11 @@ function AgentSchedules({ canEdit, isAgent, user }) {
                 <input type="file" accept=".xlsx,.xlsm,.xls" hidden disabled={importing} onChange={importExcel} />
               </label>
             )}
+            {canManageRoster && (
+              <button type="button" className="btn btn-outline-primary" onClick={openAddAgent}>
+                Add agent to roster
+              </button>
+            )}
             <button type="button" className="btn btn-outline-secondary" onClick={() => downloadCsv("/schedules/supabase/export", "weekly-schedules.xlsx").catch((err) => notify(err.message, "error"))}>Export to Excel</button>
           </>
         )}
@@ -360,8 +441,15 @@ function AgentSchedules({ canEdit, isAgent, user }) {
 
       <section className="panel">
         <div className="panel-heading">
-          <h2>Weekly roster</h2>
-          <span>Search by employee name or HRID</span>
+          <div>
+            <h2>Weekly roster</h2>
+            <span>Search by employee name or HRID. Add or remove agents that already exist in the directory.</span>
+          </div>
+          {canManageRoster && (
+            <button type="button" className="btn btn-sm btn-primary" onClick={openAddAgent}>
+              Add agent to roster
+            </button>
+          )}
         </div>
         <div className="row g-2 mb-3">
           <div className="col-md-6">
@@ -420,11 +508,20 @@ function AgentSchedules({ canEdit, isAgent, user }) {
                         <button type="button" className="btn btn-sm btn-outline-primary me-1" onClick={() => edit(row)}>Edit week</button>
                         <button
                           type="button"
-                          className="btn btn-sm btn-outline-secondary"
+                          className="btn btn-sm btn-outline-secondary me-1"
                           onClick={() => openExchange({ requester_employee_id: row.employee_id })}
                         >
                           Exchange
                         </button>
+                        {canManageRoster && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-danger"
+                            onClick={() => setRemoveTarget(row)}
+                          >
+                            Remove
+                          </button>
+                        )}
                       </td>
                     )}
                   </tr>
@@ -434,6 +531,115 @@ function AgentSchedules({ canEdit, isAgent, user }) {
           </div>
         )}
       </section>
+
+      <Modal
+        open={addOpen}
+        title="Add agent to weekly roster"
+        onClose={() => setAddOpen(false)}
+        size="modal-lg modal-dialog-scrollable"
+        footer={(
+          <>
+            <button className="btn btn-link" type="button" onClick={() => setAddOpen(false)}>Cancel</button>
+            <button className="btn btn-primary" type="submit" form="roster-add-form" disabled={addBusy}>
+              {addBusy ? "Adding…" : "Add to roster"}
+            </button>
+          </>
+        )}
+      >
+        <form id="roster-add-form" onSubmit={submitAddAgent}>
+          <p className="text-secondary">
+            Pick someone who already has an account or HRID in the directory. This creates their seven weekly schedule rows. It does not create a new employee record.
+          </p>
+          <div className="row g-3">
+            <div className="col-md-7">
+              <label className="form-label" htmlFor="roster-add-search">Search directory</label>
+              <input
+                id="roster-add-search"
+                className="form-control"
+                value={addSearch}
+                onChange={(event) => {
+                  setAddSearch(event.target.value);
+                  setSelectedCandidate(null);
+                }}
+                placeholder="Name or HRID"
+                autoComplete="off"
+              />
+              <div className="employee-picker-menu mt-2">
+                {candidateBusy ? (
+                  <div className="employee-picker-empty">Searching…</div>
+                ) : candidates.length === 0 ? (
+                  <div className="employee-picker-empty">No directory agents left off the roster match that search.</div>
+                ) : (
+                  candidates.map((item) => (
+                    <button
+                      key={item.employee_id}
+                      type="button"
+                      className={`employee-picker-option${selectedCandidate?.employee_id === item.employee_id ? " active" : ""}`}
+                      onClick={() => {
+                        setSelectedCandidate(item);
+                        setAddHrid(item.hrid || "");
+                        setAddSearch(`${item.name} (${item.hrid})`);
+                      }}
+                    >
+                      <strong>{item.name}</strong>
+                      <span>{item.hrid}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+            <div className="col-md-5">
+              <label className="form-label" htmlFor="roster-add-hrid">Or enter HRID exactly</label>
+              <input
+                id="roster-add-hrid"
+                className="form-control"
+                value={addHrid}
+                onChange={(event) => {
+                  setAddHrid(event.target.value);
+                  setSelectedCandidate(null);
+                }}
+                placeholder="Saved HRID / employee code"
+              />
+              <label className="form-label mt-3" htmlFor="roster-add-template">Default shift</label>
+              <select id="roster-add-template" className="form-select" value={addTemplate} onChange={(event) => setAddTemplate(event.target.value)}>
+                <option value="shift_pm">02:00 PM–11:00 PM</option>
+                <option value="shift_night">08:00 PM–05:00 AM</option>
+              </select>
+              <label className="form-label mt-3" htmlFor="roster-add-rest">Day off</label>
+              <select id="roster-add-rest" className="form-select" value={addRestWeekday} onChange={(event) => setAddRestWeekday(event.target.value)}>
+                <option value="6">Saturday</option>
+                <option value="0">Sunday</option>
+                <option value="1">Monday</option>
+                <option value="2">Tuesday</option>
+                <option value="3">Wednesday</option>
+                <option value="4">Thursday</option>
+                <option value="5">Friday</option>
+              </select>
+            </div>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(removeTarget)}
+        title="Remove agent from weekly roster"
+        onClose={() => setRemoveTarget(null)}
+        footer={(
+          <>
+            <button className="btn btn-link" type="button" onClick={() => setRemoveTarget(null)}>Cancel</button>
+            <button className="btn btn-danger" type="button" disabled={removeBusy} onClick={confirmRemoveAgent}>
+              {removeBusy ? "Removing…" : "Remove from roster"}
+            </button>
+          </>
+        )}
+      >
+        {removeTarget && (
+          <p className="mb-0">
+            Remove <strong>{removeTarget.name}</strong> ({removeTarget.hrid}) from the weekly roster?
+            Their seven schedule rows will be deleted. The employee account and HRID stay in the directory.
+          </p>
+        )}
+      </Modal>
 
       <Modal
         open={Boolean(draft)}

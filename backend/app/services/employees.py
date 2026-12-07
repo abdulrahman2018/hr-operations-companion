@@ -281,6 +281,9 @@ def _apply_fields(employee, cleaned):
 
 def create_employee(data, photo_file=None):
     from app.services.remote_hr import create_employee as remote_create, using_remote
+    user = g.current_user
+    if user is None or user.role not in ("super_admin", "team_leader"):
+        raise ServiceError("You do not have permission to create employee records.", 403)
     if using_remote():
         return remote_create(data, photo_file)
     cleaned = validate_employee(data)

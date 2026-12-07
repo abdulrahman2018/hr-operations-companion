@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Field from "../components/Field";
 import PageHeader from "../components/PageHeader";
+import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { api } from "../services/api";
 
@@ -29,7 +30,9 @@ const EMPTY = {
 
 export default function EmployeeForm() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { notify } = useToast();
   const [form, setForm] = useState(EMPTY);
   const [departments, setDepartments] = useState([]);
@@ -42,10 +45,27 @@ export default function EmployeeForm() {
   const [removePhoto, setRemovePhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const editing = Boolean(id);
+  const isTeamLeader = user?.role === "team_leader";
+  const fromSchedules = searchParams.get("from") === "schedules";
+  const cancelTo = fromSchedules ? "/schedules" : editing ? `/employees/${id}` : "/employees";
 
   useEffect(() => {
     api.get("/departments?source=shared").then((result) => setDepartments(result.data)).catch((error) => notify(error.message, "error"));
-    api.get("/team-leaders").then((result) => setLeaders(result.data)).catch(() => setLeaders([]));
+    api.get("/team-leaders").then((result) => {
+      const rows = result.data || [];
+      setLeaders(rows);
+      if (!id && isTeamLeader) {
+        const own = rows.find((leader) => leader.is_active !== false) || rows[0];
+        if (own) {
+          setForm((current) => ({
+            ...current,
+            team_leader_id: String(own.id),
+            team_leader_reason: current.team_leader_reason || "Assigned to own team by team leader.",
+            salary: "0",
+          }));
+        }
+      }
+    }).catch(() => setLeaders([]));
     if (!id) return;
     api
       .get(`/employees/${id}`)
@@ -85,9 +105,15 @@ export default function EmployeeForm() {
     if (photo) data.append("photo", photo);
     if (removePhoto) data.append("remove_photo", "true");
     try {
+      if (!editing && isTeamLeader) {
+        data.set("salary", "0");
+        if (!String(data.get("team_leader_reason") || "").trim()) {
+          data.set("team_leader_reason", "Assigned to own team by team leader.");
+        }
+      }
       const result = editing ? await api.form(`/employees/${id}`, "PUT", data) : await api.form("/employees", "POST", data);
       notify(editing ? "Employee updated." : "Employee created.", "success");
-      navigate(`/employees/${result.data.id}`);
+      navigate(fromSchedules ? "/schedules" : `/employees/${result.data.id}`);
     } catch (error) {
       setErrors(error.errors || {});
       notify(error.message, "error");
@@ -100,10 +126,19 @@ export default function EmployeeForm() {
   const leaderChoices = leaders.filter((leader) => leader.is_active !== false || String(leader.id) === String(savedLeader));
   const currentLeader = leaders.find((leader) => String(leader.id) === String(savedLeader));
   const nextLeader = leaders.find((leader) => String(leader.id) === String(form.team_leader_id));
+  const showLeaderPicker = !isTeamLeader || editing;
+  const showSalary = !isTeamLeader || editing;
 
   return (
     <>
-      <PageHeader title={editing ? "Edit employee" : "Add employee"} subtitle="Employee records, contact details and profile photos are saved to the shared Supabase directory." />
+      <PageHeader
+        title={editing ? "Edit employee" : "Add employee"}
+        subtitle={
+          fromSchedules
+            ? "Add an agent to the shared directory, then return to the weekly roster."
+            : "Employee records, contact details and profile photos are saved to the shared Supabase directory."
+        }
+      />
       <form className="panel form-panel" onSubmit={onSubmit}>
         <div className="row g-3">
           <div className="col-md-6">
@@ -164,18 +199,35 @@ export default function EmployeeForm() {
               </select>
             </Field>
           </div>
-          <div className="col-md-4">
-            <Field label="Team leader" htmlFor="team_leader_id" error={errors.team_leader_id}>
-              <select id="team_leader_id" name="team_leader_id" className="form-select" value={form.team_leader_id} onChange={update} required>
-                <option value="">Choose a team leader</option>
-                {leaderChoices.map((leader) => (
-                  <option key={leader.id} value={leader.id}>{leader.name}{leader.is_active === false ? " (inactive)" : ""}</option>
-                ))}
-              </select>
-            </Field>
-            <p className="text-muted small">Choose an active team leader from the shared directory.</p>
-          </div>
-          {leaderChanged && (
+          {showLeaderPicker ? (
+            <div className="col-md-4">
+              <Field label="Team leader" htmlFor="team_leader_id" error={errors.team_leader_id}>
+                <select id="team_leader_id" name="team_leader_id" className="form-select" value={form.team_leader_id} onChange={update} required>
+                  <option value="">Choose a team leader</option>
+                  {leaderChoices.map((leader) => (
+                    <option key={leader.id} value={leader.id}>{leader.name}{leader.is_active === false ? " (inactive)" : ""}</option>
+                  ))}
+                </select>
+              </Field>
+              <p className="text-muted small">Choose an active team leader from the shared directory.</p>
+            </div>
+          ) : (
+            <div className="col-md-4">
+              <Field label="Team leader" htmlFor="team_leader_id" error={errors.team_leader_id}>
+                <input
+                  id="team_leader_id"
+                  className="form-control"
+                  value={nextLeader?.name || "Your team"}
+                  disabled
+                  readOnly
+                />
+                <input type="hidden" name="team_leader_id" value={form.team_leader_id} />
+                <input type="hidden" name="team_leader_reason" value={form.team_leader_reason || "Assigned to own team by team leader."} />
+              </Field>
+              <p className="text-muted small">New agents are assigned to your team automatically.</p>
+            </div>
+          )}
+          {showLeaderPicker && leaderChanged && (
             <div className="col-md-4">
               <Field label="Reason for this team leader" htmlFor="team_leader_reason" error={errors.team_leader_reason}>
                 <input id="team_leader_reason" name="team_leader_reason" className="form-control" value={form.team_leader_reason} onChange={update} required />
@@ -207,11 +259,15 @@ export default function EmployeeForm() {
               <input id="joining_date" name="joining_date" type="date" className="form-control" value={form.joining_date} onChange={update} required />
             </Field>
           </div>
-          <div className="col-md-4">
-            <Field label="Salary" htmlFor="salary" error={errors.salary}>
-              <input id="salary" name="salary" type="number" min="0" step="0.01" className="form-control" value={form.salary} onChange={update} required />
-            </Field>
-          </div>
+          {showSalary ? (
+            <div className="col-md-4">
+              <Field label="Salary" htmlFor="salary" error={errors.salary}>
+                <input id="salary" name="salary" type="number" min="0" step="0.01" className="form-control" value={form.salary} onChange={update} required />
+              </Field>
+            </div>
+          ) : (
+            <input type="hidden" name="salary" value="0" />
+          )}
           <div className="col-md-4">
             <Field label="Status" htmlFor="employment_status" error={errors.employment_status}>
               <select id="employment_status" name="employment_status" className="form-select" value={form.employment_status} onChange={update}>
@@ -252,7 +308,7 @@ export default function EmployeeForm() {
         </div>
         {departments.length === 0 && <p className="text-muted">No departments yet. You can still save the employee, or <Link to="/departments">create a department</Link> first.</p>}
         <div className="form-actions">
-          <Link className="btn btn-light" to={editing ? `/employees/${id}` : "/employees"}>
+          <Link className="btn btn-light" to={cancelTo}>
             Cancel
           </Link>
           <button className="btn btn-primary" type="submit" disabled={saving}>

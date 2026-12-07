@@ -52,9 +52,11 @@ export default function App() {
           <Route element={<ProtectedRoute roles={["super_admin", "hr_admin", "team_leader"]} />}>
             <Route path="/manager" element={<HrModule moduleKey="manager" />} />
           </Route>
+          <Route element={<ProtectedRoute roles={["super_admin", "team_leader"]} />}>
+            <Route path="/employees/new" element={<EmployeeForm />} />
+          </Route>
           <Route element={<ProtectedRoute roles={[...ADMIN, "team_leader"]} />}>
             <Route path="/employees" element={<Employees />} />
-            <Route path="/employees/new" element={<EmployeeForm />} />
             <Route path="/employees/:id" element={<EmployeeDetail />} />
             <Route path="/employees/:id/edit" element={<EmployeeForm />} />
             <Route path="/reports" element={<Reports />} />

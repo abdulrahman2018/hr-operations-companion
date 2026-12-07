@@ -1,6 +1,6 @@
 from flask import Blueprint, g, request
 
-from app.constants import ADMIN_ROLES
+from app.constants import ADMIN_ROLES, ROLE_SUPER_ADMIN
 from app.services.excel_import import import_employee_workbook
 from app.services.employees import (
     assign_department,
@@ -22,6 +22,7 @@ from app.utils.responses import json_ok
 bp = Blueprint("employees", __name__)
 admin_required = roles_required(*ADMIN_ROLES)
 directory_required = roles_required(*ADMIN_ROLES, "team_leader")
+create_required = roles_required(ROLE_SUPER_ADMIN, "team_leader")
 
 
 @bp.get("/options")
@@ -63,7 +64,7 @@ def import_workbook():
 
 
 @bp.post("")
-@admin_required
+@create_required
 def create():
     data, photo = request_payload()
     return json_ok(create_employee(data, photo), 201)
