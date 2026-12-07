@@ -254,6 +254,131 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 16px; }
 .schedule-stat { background: #f4fbfc; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .schedule-stat span { color: var(--muted); font-size: 0.82rem; }
+.schedule-legend { display: flex; flex-wrap: wrap; gap: 8px; }
+.schedule-chip { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; }
+.schedule-chip-day { background: #c6efce; color: #206040; }
+.schedule-chip-mid { background: #ffe699; color: #7a5b00; }
+.schedule-chip-late { background: #f4b183; color: #7a2e0b; }
+.schedule-chip-off { background: #bdd7ee; color: #1f4e79; }
+.schedule-chip-vacation { background: #9bc2e6; color: #1f4e79; }
+.schedule-sheet-wrap { border: 1px solid #c5d4e3; border-radius: 10px; }
+.schedule-sheet { margin: 0; border-collapse: separate; border-spacing: 0; min-width: 980px; }
+.schedule-sheet thead th {
+  background: #1f4e79;
+  color: #fff;
+  font-weight: 650;
+  text-align: center;
+  white-space: nowrap;
+  border-color: #163a5a;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.schedule-sheet td, .schedule-sheet th { border-color: #d6e0ea; vertical-align: middle; }
+.schedule-id { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+.schedule-name { min-width: 180px; font-weight: 600; }
+.schedule-cell {
+  text-align: center;
+  font-size: 0.82rem;
+  font-weight: 650;
+  min-width: 118px;
+  white-space: normal;
+  line-height: 1.25;
+}
+.schedule-cell-day { background: #c6efce; color: #206040; }
+.schedule-cell-mid { background: #ffe699; color: #7a5b00; }
+.schedule-cell-late { background: #f4b183; color: #7a2e0b; }
+.schedule-cell-off { background: #bdd7ee; color: #1f4e79; }
+.schedule-cell-vacation { background: #9bc2e6; color: #1f4e79; }
+.schedule-cell-empty { background: #f8fafc; color: var(--muted); }
+.schedule-exchange-panel .panel-heading { align-items: flex-start; }
+.schedule-exchange-form { display: grid; gap: 12px; }
+.schedule-exchange-steps {
+  margin: 0;
+  padding: 12px 12px 12px 28px;
+  background: #f3f7fb;
+  border: 1px solid #d7e3ef;
+  border-radius: 12px;
+  color: #35506a;
+  display: grid;
+  gap: 4px;
+}
+.schedule-exchange-banner {
+  background: #eef6ff;
+  border: 1px solid #c9ddf2;
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: #1f4e79;
+  font-weight: 600;
+}
+.schedule-exchange-preview {
+  border: 1px dashed #b7c9da;
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: #fbfcfe;
+}
+.schedule-day-checks { display: flex; flex-wrap: wrap; gap: 8px; }
+.schedule-day-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid #c9d7e6;
+  border-radius: 999px;
+  background: #fff;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.86rem;
+}
+.schedule-day-check.is-on {
+  background: #1f4e79;
+  border-color: #1f4e79;
+  color: #fff;
+}
+.schedule-day-check input { margin: 0; }
+.schedule-edit-grid { display: grid; gap: 10px; }
+.schedule-edit-row {
+  display: grid;
+  grid-template-columns: 110px 110px 1fr 1fr;
+  gap: 10px;
+  align-items: end;
+  padding: 10px 12px;
+  border: 1px solid #d6e0ea;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.employee-picker { position: relative; }
+.employee-picker-clear { position: absolute; right: 4px; top: 30px; }
+.employee-picker-menu {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  max-height: 220px;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid #c9d7e6;
+  border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(20, 40, 70, 0.12);
+}
+.employee-picker-option {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  text-align: left;
+}
+.employee-picker-option:hover { background: #eef5fb; }
+.employee-picker-option span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.employee-picker-empty { padding: 12px; color: var(--muted); }
+@media (max-width: 760px) {
+  .schedule-edit-row { grid-template-columns: 1fr 1fr; }
+  .schedule-edit-row strong { grid-column: 1 / -1; }
+}
 .payroll-breakdown { display: grid; gap: 6px; margin: 4px 0 12px; padding: 12px; background: #f4fbfc; border-radius: 12px; }
 .payroll-breakdown div { display: flex; justify-content: space-between; gap: 16px; }
 .payroll-breakdown dt { color: var(--muted); font-weight: 500; }
