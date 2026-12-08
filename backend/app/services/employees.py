@@ -279,18 +279,44 @@ def _apply_fields(employee, cleaned):
     return changed
 
 
+def _own_local_leader_ids():
+    from app.models import TeamLeader
+
+    user = g.current_user
+    if user is None or user.role != "team_leader":
+        return []
+    return [
+        row.id
+        for row in TeamLeader.query.filter(TeamLeader.user_id == user.id, TeamLeader.is_active.is_(True)).all()
+    ]
+
+
 def create_employee(data, photo_file=None):
     from app.services.remote_hr import create_employee as remote_create, using_remote
-    user = g.current_user
-    if user is None or user.role not in ("super_admin", "team_leader"):
-        raise ServiceError("You do not have permission to create employee records.", 403)
     if using_remote():
         return remote_create(data, photo_file)
+    if g.current_user.role not in (*ADMIN_ROLES, "team_leader"):
+        raise ServiceError("You do not have permission to create employees.", 403)
+    data = dict(data or {})
+    if g.current_user.role == "team_leader":
+        own_leaders = _own_local_leader_ids()
+        if not own_leaders:
+            raise ServiceError("Your account is not linked to a team leader record.", 403)
+        data["team_leader_id"] = own_leaders[0]
+        if not str(data.get("team_leader_reason") or "").strip():
+            data["team_leader_reason"] = "Assigned to own team by team leader."
+        data["salary"] = data.get("salary") or 0
     cleaned = validate_employee(data)
     errors = {}
     leader_id, reason, sent = _leader_from_request(data, errors)
     if errors:
         raise ServiceError("Please correct the highlighted fields.", 422, errors)
+    if g.current_user.role == "team_leader":
+        own_leaders = _own_local_leader_ids()
+        leader_id = own_leaders[0]
+        if not reason or len(str(reason).strip()) < 3:
+            reason = "Assigned to own team by team leader."
+        cleaned["salary"] = 0
     if not leader_id:
         raise ServiceError("Every employee needs an active team leader.", 422, {"team_leader_id": "Choose an active team leader."})
     _assert_department(cleaned["department_id"])
@@ -333,7 +359,22 @@ def update_employee(employee_id, data, photo_file=None):
     from app.services.remote_hr import update_employee as remote_update, using_remote
     if using_remote():
         return remote_update(employee_id, data, photo_file)
+    if g.current_user.role not in (*ADMIN_ROLES, "team_leader"):
+        raise ServiceError("You do not have permission to update employees.", 403)
     employee = _get(employee_id)
+    if g.current_user.role == "team_leader":
+        from app.services.team_leaders import employee_ids_for_leader
+
+        allowed = set(employee_ids_for_leader(g.current_user))
+        if employee.id not in allowed:
+            raise ServiceError("Employee not found.", 404)
+        own_leaders = _own_local_leader_ids()
+        if not own_leaders:
+            raise ServiceError("Your account is not linked to a team leader record.", 403)
+        data = dict(data or {})
+        data["team_leader_id"] = own_leaders[0]
+        data["team_leader_reason"] = data.get("team_leader_reason") or "Kept on own team by team leader."
+        data["salary"] = employee.salary
     cleaned = validate_employee(data)
     errors = {}
     leader_id, reason, sent = _leader_from_request(data, errors)
@@ -349,6 +390,8 @@ def update_employee(employee_id, data, photo_file=None):
         raise ServiceError("Every employee needs an active team leader.", 422, {"team_leader_id": "Choose an active team leader."})
     if not sent and not employee.team_leader_id:
         raise ServiceError("Every employee needs an active team leader.", 422, {"team_leader_id": "Choose an active team leader."})
+    if g.current_user.role == "team_leader" and sent and leader_id not in _own_local_leader_ids():
+        raise ServiceError("Team leaders can only manage people on their own team.", 403, {"team_leader_id": "You cannot move this person to another team."})
     if sent and apply_team_leader(employee, leader_id, reason):
         changed.append("team_leader")
     new_photo = None
@@ -432,6 +475,12 @@ def update_own_contact(user, data, photo_file=None):
 
 
 def assign_department(employee_id, department_id):
+    from app.services.remote_hr import assign_shared_department, using_remote
+    from app.utils.validators import UUID_RE
+
+    if using_remote() and UUID_RE.match(str(employee_id)):
+        return assign_shared_department(employee_id, department_id)
+
     employee = _get(employee_id)
     if department_id in (None, ""):
         department_name = "Unassigned"
@@ -497,40 +546,77 @@ def delete_employee(employee_id):
 
 
 def export_employees_csv(args):
+    from app.services.remote_hr import export_shared_employees, using_remote
+
     _assert_directory_reader()
     limited = g.current_user.role == "team_leader"
     rows = []
-    for employee in _directory_query(args).limit(10000).all():
-        shared = [
-            employee.employee_code,
-            employee.full_name,
-            employee.email,
-            employee.phone or "",
-            employee.department.name if employee.department else "",
-            employee.team_leader.name if employee.team_leader else "",
-            employee.job_title,
-            employee.employment_type,
-            employee.joining_date.isoformat(),
-            employee.employment_status,
-        ]
-        if limited:
-            rows.append(shared)
-            continue
-        rows.append(
-            shared
-            + [
-                employee.address or "",
-                employee.gender or "",
-                employee.date_of_birth.isoformat() if employee.date_of_birth else "",
-                employee.nationality or "",
-                f"{quantize_money(employee.salary):.2f}",
-                employee.source_status or "",
-                employee.external_ref or "",
-                employee.emergency_contact_name or "",
-                employee.emergency_contact_phone or "",
-                employee.emergency_contact_relationship or "",
+    if using_remote():
+        show_salary = g.current_user.role in ADMIN_ROLES
+        for employee in export_shared_employees(args, include_sensitive=show_salary):
+            shared = [
+                employee.get("employee_code") or "",
+                employee.get("full_name") or "",
+                employee.get("email") or "",
+                employee.get("phone") or "",
+                employee.get("department_name") or "",
+                employee.get("team_leader_name") or "",
+                employee.get("job_title") or "",
+                employee.get("employment_type") or "",
+                employee.get("joining_date") or "",
+                employee.get("employment_status") or "",
             ]
-        )
+            if limited:
+                rows.append(shared)
+                continue
+            salary = employee.get("salary")
+            rows.append(
+                shared
+                + [
+                    employee.get("address") or "",
+                    employee.get("gender") or "",
+                    employee.get("date_of_birth") or "",
+                    employee.get("nationality") or "",
+                    "" if salary is None else f"{quantize_money(salary):.2f}",
+                    employee.get("source_status") or "",
+                    employee.get("external_ref") or "",
+                    employee.get("emergency_contact_name") or "",
+                    employee.get("emergency_contact_phone") or "",
+                    employee.get("emergency_contact_relationship") or "",
+                ]
+            )
+    else:
+        for employee in _directory_query(args).limit(10000).all():
+            shared = [
+                employee.employee_code,
+                employee.full_name,
+                employee.email,
+                employee.phone or "",
+                employee.department.name if employee.department else "",
+                employee.team_leader.name if employee.team_leader else "",
+                employee.job_title,
+                employee.employment_type,
+                employee.joining_date.isoformat(),
+                employee.employment_status,
+            ]
+            if limited:
+                rows.append(shared)
+                continue
+            rows.append(
+                shared
+                + [
+                    employee.address or "",
+                    employee.gender or "",
+                    employee.date_of_birth.isoformat() if employee.date_of_birth else "",
+                    employee.nationality or "",
+                    f"{quantize_money(employee.salary):.2f}",
+                    employee.source_status or "",
+                    employee.external_ref or "",
+                    employee.emergency_contact_name or "",
+                    employee.emergency_contact_phone or "",
+                    employee.emergency_contact_relationship or "",
+                ]
+            )
     work_headers = [
         "Employee ID",
         "Full Name",

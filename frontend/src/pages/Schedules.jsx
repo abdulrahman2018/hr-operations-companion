@@ -73,16 +73,42 @@ function AgentSchedules({ canEdit, canManageRoster, isAgent, user }) {
   const [addBusy, setAddBusy] = useState(false);
   const [removeTarget, setRemoveTarget] = useState(null);
   const [removeBusy, setRemoveBusy] = useState(false);
+  const [marketplace, setMarketplace] = useState(null);
+  const [marketQueue, setMarketQueue] = useState(null);
+  const [marketOpen, setMarketOpen] = useState(false);
+  const [marketBusy, setMarketBusy] = useState(false);
+  const [marketForm, setMarketForm] = useState({
+    requester_weekday: "friday",
+    request_type: "swap_both",
+    desired_weekday: "",
+    desired_is_rest_day: "",
+    message: "",
+  });
+  const [nowTick, setNowTick] = useState(Date.now());
 
   function load() {
-    return Promise.all([
+    const tasks = [
       api.get("/schedules/supabase").then((result) => setRoster(result.data)),
       api.get("/schedules/swaps").then((result) => setSwaps(result.data)).catch(() => setSwaps({ items: [] })),
-    ]).catch((err) => notify(err.message, "error"));
+      api.get("/schedules/marketplace?scope=active").then((result) => setMarketplace(result.data)).catch(() => setMarketplace({ items: [] })),
+    ];
+    if (canEdit) {
+      tasks.push(
+        api.get("/schedules/marketplace?scope=queue").then((result) => setMarketQueue(result.data)).catch(() => setMarketQueue({ items: [] })),
+      );
+    } else {
+      setMarketQueue({ items: [] });
+    }
+    return Promise.all(tasks).catch((err) => notify(err.message, "error"));
   }
 
   useEffect(() => {
     load();
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -313,9 +339,63 @@ function AgentSchedules({ canEdit, canManageRoster, isAgent, user }) {
     }
   }
 
+  async function submitMarketplace(event) {
+    event.preventDefault();
+    setMarketBusy(true);
+    try {
+      const payload = {
+        requester_weekday: marketForm.requester_weekday,
+        request_type: marketForm.request_type,
+        message: marketForm.message,
+      };
+      if (marketForm.desired_weekday) payload.desired_weekday = marketForm.desired_weekday;
+      if (marketForm.desired_is_rest_day !== "") payload.desired_is_rest_day = marketForm.desired_is_rest_day === "true";
+      const result = await api.post("/schedules/marketplace", payload);
+      const matchCount = (result.data?.matches || []).length;
+      notify(
+        matchCount
+          ? `Request published. ${matchCount} match(es) found — waiting for team leader approval.`
+          : "Request published. No match yet; it stays open for 4 hours.",
+        "success",
+      );
+      setMarketOpen(false);
+      setMarketForm({
+        requester_weekday: "friday",
+        request_type: "swap_both",
+        desired_weekday: "",
+        desired_is_rest_day: "",
+        message: "",
+      });
+      await load();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setMarketBusy(false);
+    }
+  }
+
+  async function actMarketplace(kind, id, body = {}) {
+    setMarketBusy(true);
+    try {
+      if (kind === "cancel") await api.post(`/schedules/marketplace/${id}/cancel`, body);
+      else if (kind === "refresh") await api.post(`/schedules/marketplace/${id}/refresh`, {});
+      else if (kind === "approve") await api.post(`/schedules/marketplace/matches/${id}/approve`, body);
+      else if (kind === "reject") await api.post(`/schedules/marketplace/matches/${id}/reject`, body);
+      notify("Marketplace updated.", "success");
+      await load();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setMarketBusy(false);
+    }
+  }
+
+  const marketItems = marketplace?.items || [];
+  const queueItems = marketQueue?.items || [];
+
   const subtitle = canEdit
-    ? "Excel-style weekly roster. Exchange schedules between agents, edit cells, or import from Excel."
-    : "Your weekly schedule is read-only. Request a day or off exchange for team leader or admin approval.";
+    ? "Excel-style weekly roster. Named exchanges, open marketplace matching, edit cells, or import from Excel."
+    : "Your weekly schedule is read-only. Use named exchange or the open marketplace (auto-match, 4-hour expiry).";
 
   const agentA = teammates.find((row) => row.employee_id === swapForm.requester_employee_id);
   const agentB = teammates.find((row) => row.employee_id === swapForm.target_employee_id);
@@ -327,6 +407,9 @@ function AgentSchedules({ canEdit, canManageRoster, isAgent, user }) {
         subtitle={subtitle}
         actions={(
           <>
+            <button type="button" className="btn btn-outline-primary" onClick={() => setMarketOpen(true)}>
+              Open marketplace
+            </button>
             <button type="button" className="btn btn-primary" onClick={() => openExchange()}>
               {canEdit ? "Exchange schedules" : "Request exchange"}
             </button>
@@ -380,11 +463,151 @@ function AgentSchedules({ canEdit, canManageRoster, isAgent, user }) {
       <section className="panel schedule-exchange-panel">
         <div className="panel-heading">
           <div>
-            <h2>Schedule exchanges</h2>
+            <h2>Open Schedule Exchange Marketplace</h2>
+            <span>Publish without naming a teammate. Matches are found company-wide within your department only. Any authorized team leader can approve. Expires in exactly 4 hours.</span>
+          </div>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => setMarketOpen(true)} disabled={marketBusy}>
+            Publish open request
+          </button>
+        </div>
+        {!marketplace ? (
+          <p className="text-secondary mb-0">Loading marketplace…</p>
+        ) : marketItems.length === 0 ? (
+          <EmptyState
+            icon="bi-shop-window"
+            title="No open marketplace requests"
+            message="Publish an open request to find eligible colleagues in your department. Requests expire 4 hours after publish."
+          />
+        ) : (
+          <div className="table-responsive">
+            <table className="table align-middle">
+              <thead>
+                <tr>
+                  <th>Requester</th>
+                  <th>Department</th>
+                  <th>Day</th>
+                  <th>Want</th>
+                  <th>Status</th>
+                  <th>Expires</th>
+                  <th>Matches</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {marketItems.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      {item.requester_name}
+                      <div className="small text-secondary">{item.requester_hrid}</div>
+                    </td>
+                    <td>
+                      <span className="small">{item.department_name || "—"}</span>
+                    </td>
+                    <td>{item.requester_day}</td>
+                    <td>
+                      {typeLabel(item.request_type)}
+                      <div className="small text-secondary">
+                        {item.desired_day ? `Prefer ${item.desired_day}` : "Any eligible day"}
+                        {item.desired_is_rest_day === true ? " · off" : item.desired_is_rest_day === false ? " · working" : ""}
+                      </div>
+                    </td>
+                    <td><span className={`badge text-bg-${marketStatusTone(item.status)}`}>{marketStatusLabel(item.status)}</span></td>
+                    <td>
+                      <Countdown remaining={item.remaining} expiresAt={item.expires_at} nowTick={nowTick} />
+                    </td>
+                    <td>{(item.matches || []).filter((m) => m.status === "proposed").length}</td>
+                    <td className="text-nowrap">
+                      {(isAgent || canEdit) && ["open", "match_found", "awaiting_tl_approval"].includes(item.status) && (
+                        <>
+                          <button type="button" className="btn btn-sm btn-outline-secondary me-1" disabled={marketBusy} onClick={() => actMarketplace("refresh", item.id)}>Refresh</button>
+                          <button type="button" className="btn btn-sm btn-link" disabled={marketBusy} onClick={() => actMarketplace("cancel", item.id)}>Cancel</button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {canEdit && (
+          <div className="marketplace-queue mt-4">
+            <h3 className="h6">Company-wide marketplace approval queue</h3>
+            <p className="small text-secondary mb-2">Any authorized team leader can approve an eligible exchange. One approval completes it.</p>
+            {!marketQueue ? (
+              <p className="text-secondary mb-0">Loading approval queue…</p>
+            ) : queueItems.length === 0 ? (
+              <p className="text-secondary mb-0">No marketplace matches waiting for approval.</p>
+            ) : (
+              <div className="d-grid gap-3">
+                {queueItems.map((item) => (
+                  <div key={item.id} className="marketplace-card">
+                    <div className="marketplace-card-head">
+                      <div>
+                        <strong>{item.requester_name}</strong>
+                        <span className="text-secondary"> · {item.requester_hrid} · {item.requester_day}</span>
+                        <div className="small text-secondary">Department: {item.department_name || "—"}</div>
+                      </div>
+                      <Countdown remaining={item.remaining} expiresAt={item.expires_at} nowTick={nowTick} />
+                    </div>
+                    <p className="mb-2 small">{item.message}</p>
+                    {(item.matches || []).filter((m) => m.status === "proposed").length === 0 ? (
+                      <p className="small text-secondary mb-0">No valid matches yet. Matching will keep looking until expiry.</p>
+                    ) : (item.matches || []).filter((m) => m.status === "proposed").map((match) => (
+                      <div key={match.id} className="marketplace-match">
+                        <div>
+                          <strong>{match.candidate_name}</strong>
+                          <span className="text-secondary"> · {match.candidate_hrid} · score {match.score}</span>
+                          <div className="small text-secondary">Department: {match.department_name || item.department_name || "—"}</div>
+                          <div className="small text-secondary">{(match.explanation || []).join(" · ")}</div>
+                          <div className="small">
+                            Proposed: {(match.day_pairs || []).map((pair) => `${weekdayTitle(pair.requester_weekday)} ↔ ${weekdayTitle(pair.target_weekday)}`).join(", ")}
+                          </div>
+                          <div className="small text-secondary">
+                            After swap rest check: {match.validation?.twelve_hour_rest ? "OK" : "Failed"}
+                          </div>
+                        </div>
+                        <div className="text-nowrap">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-success me-1"
+                            disabled={marketBusy}
+                            onClick={() => {
+                              if (window.confirm(`Approve exchange between ${item.requester_name} and ${match.candidate_name}? Both schedules will change.`)) {
+                                actMarketplace("approve", match.id, { review_note: "Approved from marketplace queue." });
+                              }
+                            }}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-danger"
+                            disabled={marketBusy}
+                            onClick={() => actMarketplace("reject", match.id, { review_note: "Rejected from marketplace queue." })}
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="panel schedule-exchange-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Named schedule exchanges</h2>
             <span>{canEdit ? "Admin / team leader can apply and confirm. Agent requests need your approval." : "Agent → team leader/admin → other agent → both agree"}</span>
           </div>
           <button type="button" className="btn btn-sm btn-primary" onClick={() => openExchange()}>
-            {canEdit ? "New exchange" : "New request"}
+            {canEdit ? "New named exchange" : "New named request"}
           </button>
         </div>
         {!swaps ? (
@@ -678,6 +901,89 @@ function AgentSchedules({ canEdit, canManageRoster, isAgent, user }) {
             </div>
           </form>
         )}
+      </Modal>
+
+      <Modal
+        open={marketOpen}
+        title="Publish open schedule exchange"
+        onClose={() => setMarketOpen(false)}
+        footer={(
+          <>
+            <button className="btn btn-link" type="button" onClick={() => setMarketOpen(false)}>Cancel</button>
+            <button className="btn btn-primary" type="submit" form="marketplace-form" disabled={marketBusy}>
+              {marketBusy ? "Publishing…" : "Publish (expires in 4 hours)"}
+            </button>
+          </>
+        )}
+      >
+        <form id="marketplace-form" className="schedule-exchange-form" onSubmit={submitMarketplace}>
+          <p className="schedule-exchange-banner mb-0">
+            You do not choose a colleague. The system finds eligible matches across the company within your department only (same department ID). Team leaders do not need to match. Any authorized team leader can approve before schedules change.
+          </p>
+          <div className="row g-3">
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="market-day">Day you want to exchange</label>
+              <select
+                id="market-day"
+                className="form-select"
+                value={marketForm.requester_weekday}
+                onChange={(event) => setMarketForm((current) => ({ ...current, requester_weekday: event.target.value }))}
+                required
+              >
+                {WEEKDAYS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </div>
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="market-type">Exchange type</label>
+              <select
+                id="market-type"
+                className="form-select"
+                value={marketForm.request_type}
+                onChange={(event) => setMarketForm((current) => ({ ...current, request_type: event.target.value }))}
+              >
+                <option value="swap_both">Days and off</option>
+                <option value="swap_days">Working days</option>
+                <option value="swap_off">Off days</option>
+              </select>
+            </div>
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="market-desired-day">Preferred day from teammate (optional)</label>
+              <select
+                id="market-desired-day"
+                className="form-select"
+                value={marketForm.desired_weekday}
+                onChange={(event) => setMarketForm((current) => ({ ...current, desired_weekday: event.target.value }))}
+              >
+                <option value="">Any eligible day</option>
+                {WEEKDAYS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </div>
+            <div className="col-md-6">
+              <label className="form-label" htmlFor="market-desired-rest">Preferred day type (optional)</label>
+              <select
+                id="market-desired-rest"
+                className="form-select"
+                value={marketForm.desired_is_rest_day}
+                onChange={(event) => setMarketForm((current) => ({ ...current, desired_is_rest_day: event.target.value }))}
+              >
+                <option value="">Any</option>
+                <option value="true">Off day</option>
+                <option value="false">Working day</option>
+              </select>
+            </div>
+            <div className="col-12">
+              <label className="form-label" htmlFor="market-message">Message (optional)</label>
+              <textarea
+                id="market-message"
+                className="form-control"
+                rows={2}
+                value={marketForm.message}
+                onChange={(event) => setMarketForm((current) => ({ ...current, message: event.target.value }))}
+                placeholder="Why you need this exchange"
+              />
+            </div>
+          </div>
+        </form>
       </Modal>
 
       <Modal
@@ -981,6 +1287,58 @@ function statusTone(status) {
     rejected: "danger",
     cancelled: "secondary",
   })[status] || "secondary";
+}
+
+function marketStatusLabel(status) {
+  return ({
+    open: "Open / matching",
+    match_found: "Match found",
+    awaiting_tl_approval: "Awaiting team leader",
+    completed: "Approved",
+    rejected: "Rejected",
+    cancelled: "Cancelled",
+    expired: "Expired",
+  })[status] || status;
+}
+
+function marketStatusTone(status) {
+  return ({
+    open: "info",
+    match_found: "warning",
+    awaiting_tl_approval: "warning",
+    completed: "success",
+    rejected: "danger",
+    cancelled: "secondary",
+    expired: "secondary",
+  })[status] || "secondary";
+}
+
+function weekdayTitle(number) {
+  const map = {
+    6: "Saturday",
+    0: "Sunday",
+    1: "Monday",
+    2: "Tuesday",
+    3: "Wednesday",
+    4: "Thursday",
+    5: "Friday",
+  };
+  return map[Number(number)] || String(number);
+}
+
+function Countdown({ remaining, expiresAt, nowTick }) {
+  let label = remaining?.label;
+  if (!label && expiresAt) {
+    const ends = new Date(expiresAt).getTime();
+    const seconds = Math.max(0, Math.floor((ends - nowTick) / 1000));
+    if (seconds <= 0) label = "Expired";
+    else {
+      const hours = Math.floor(seconds / 3600);
+      const minutes = Math.floor((seconds % 3600) / 60);
+      label = hours ? `${hours}h ${minutes}m remaining` : `${Math.max(minutes, 1)}m remaining`;
+    }
+  }
+  return <span className={`marketplace-countdown ${(label || "").startsWith("Expired") ? "is-expired" : ""}`}>{label || "—"}</span>;
 }
 
 function Stat({ label, value }) {

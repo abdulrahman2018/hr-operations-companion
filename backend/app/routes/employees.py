@@ -1,6 +1,6 @@
 from flask import Blueprint, g, request
 
-from app.constants import ADMIN_ROLES, ROLE_SUPER_ADMIN
+from app.constants import ADMIN_ROLES
 from app.services.excel_import import import_employee_workbook
 from app.services.employees import (
     assign_department,
@@ -22,7 +22,7 @@ from app.utils.responses import json_ok
 bp = Blueprint("employees", __name__)
 admin_required = roles_required(*ADMIN_ROLES)
 directory_required = roles_required(*ADMIN_ROLES, "team_leader")
-create_required = roles_required(ROLE_SUPER_ADMIN, "team_leader")
+team_manager_required = roles_required(*ADMIN_ROLES, "team_leader")
 
 
 @bp.get("/options")
@@ -64,7 +64,7 @@ def import_workbook():
 
 
 @bp.post("")
-@create_required
+@team_manager_required
 def create():
     data, photo = request_payload()
     return json_ok(create_employee(data, photo), 201)
@@ -76,8 +76,23 @@ def detail(employee_id):
     return json_ok(get_employee(employee_id, include_sensitive=True))
 
 
-@bp.put("/<employee_id>")
+@bp.post("/<employee_id>/temporary-password")
 @admin_required
+def temporary_password(employee_id):
+    from app.services.temp_passwords import generate_temporary_password
+
+    data, _photo = request_payload()
+    if not isinstance(data, dict) or not data.get("confirm"):
+        raise ServiceError(
+            "Confirm that you want to generate a temporary password.",
+            422,
+            {"confirm": "Confirmation is required."},
+        )
+    return json_ok(generate_temporary_password(employee_id))
+
+
+@bp.put("/<employee_id>")
+@team_manager_required
 def update(employee_id):
     data, photo = request_payload()
     return json_ok(update_employee(employee_id, data, photo))

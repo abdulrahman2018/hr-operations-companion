@@ -168,6 +168,27 @@ def _scope(column="id"):
     return f"&{field}=eq.{quote(str(employee_id), safe='')}"
 
 
+def _truthy(value):
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _leave_service_fields(data):
+    try:
+        years = float(data.get("previous_service_years") or 0)
+    except (TypeError, ValueError):
+        years = 0
+    years = max(0, min(years, 60))
+    return {
+        "previous_service_years": years,
+        "previous_service_verified": _truthy(data.get("previous_service_verified")),
+        "has_disability": _truthy(data.get("has_disability")),
+        "short_stature": _truthy(data.get("short_stature")),
+        "hazardous_work": _truthy(data.get("hazardous_work")),
+    }
+
+
 def _employee_dict(row, include_sensitive):
     leader = row.get("team_leaders") or {}
     department = row.get("departments") or {}
@@ -195,14 +216,15 @@ def _employee_dict(row, include_sensitive):
         "emergency_contact_name": row.get("emergency_contact_name"),
         "emergency_contact_phone": row.get("emergency_contact_phone"),
         "emergency_contact_relationship": row.get("emergency_contact_relationship"),
-        "previous_service_years": 0,
-        "previous_service_verified": False,
-        "has_disability": False,
-        "short_stature": False,
-        "hazardous_work": False,
+        "previous_service_years": float(row.get("previous_service_years") or 0),
+        "previous_service_verified": bool(row.get("previous_service_verified")),
+        "has_disability": bool(row.get("has_disability")),
+        "short_stature": bool(row.get("short_stature")),
+        "hazardous_work": bool(row.get("hazardous_work")),
         "has_account": bool(row.get("user_id")),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
+        "row_version": int(row.get("row_version") or 1),
         "team_leader_changes": [],
         "team_leader_history": [],
     }
@@ -300,6 +322,9 @@ def list_employees(args, include_sensitive):
 
 
 def get_employee(employee_id, include_sensitive):
+    from app.services.remote_identity import resolve_employee_uuid
+
+    employee_id = resolve_employee_uuid(employee_id)
     user = _user()
     if user and user.role not in ADMIN_ROLES:
         allowed = own_employee_id()
@@ -319,22 +344,220 @@ def get_employee(employee_id, include_sensitive):
     )
     if not rows:
         raise ServiceError("Employee not found.", 404)
-    return _employee_dict(rows[0], include_sensitive)
+    payload = _employee_dict(rows[0], include_sensitive)
+    if user and user.role in ADMIN_ROLES and include_sensitive:
+        from app.services.temp_passwords import account_security
+
+        payload["account_security"] = account_security(employee_id)
+    return payload
 
 
-def list_shared_departments():
-    rows = _rows("/rest/v1/departments?select=id,name,is_active&order=name.asc")
-    return [
-        {
-            "id": row["id"],
-            "name": row.get("name"),
-            "is_active": row.get("is_active") is not False,
-            "employee_count": 0,
-            "source": "supabase",
-        }
-        for row in rows
-        if row.get("is_active") is not False
-    ]
+def list_shared_departments(active_only=False):
+    """Return shared departments with live employee counts from Supabase."""
+    rows = _rows(
+        "/rest/v1/departments?select=id,name,department_code,description,is_active,manager_employee_id"
+        "&order=name.asc"
+    )
+    counted = _rows("/rest/v1/employees?select=department_id")
+    counts = {}
+    for item in counted:
+        department_id = item.get("department_id")
+        if department_id:
+            counts[department_id] = counts.get(department_id, 0) + 1
+    departments = []
+    for row in rows:
+        active = row.get("is_active") is not False
+        if active_only and not active:
+            continue
+        departments.append(
+            {
+                "id": row["id"],
+                "name": row.get("name"),
+                "department_code": row.get("department_code") or "",
+                "description": row.get("description"),
+                "is_active": active,
+                "manager_id": row.get("manager_employee_id"),
+                "manager_name": None,
+                "employee_count": int(counts.get(row["id"], 0)),
+                "source": "supabase",
+            }
+        )
+    return departments
+
+
+def _assert_shared_department_id(department_id, *, allow_blank=True):
+    value = str(department_id or "").strip()
+    if not value:
+        if allow_blank:
+            return None
+        raise ServiceError("Department not found.", 422, {"department_id": "Department not found."})
+    if not UUID_RE.match(value):
+        raise ServiceError("Department not found.", 422, {"department_id": "Department not found."})
+    rows = _rows("/rest/v1/departments?select=id,is_active&id=eq." + quote(value, safe=""))
+    if not rows:
+        raise ServiceError("Department not found.", 422, {"department_id": "Department not found."})
+    if rows[0].get("is_active") is False:
+        raise ServiceError(
+            "Please correct the highlighted fields.",
+            422,
+            {"department_id": "Choose an active department."},
+        )
+    return rows[0]["id"]
+
+
+def update_shared_department(department_id, data):
+    user = _user()
+    if user is None or user.role not in ADMIN_ROLES:
+        raise ServiceError("You do not have permission to manage departments.", 403)
+    if not UUID_RE.match(str(department_id)):
+        raise ServiceError("Department not found.", 404)
+    name = str((data or {}).get("name") or "").strip()
+    if len(name) < 2 or len(name) > 80:
+        raise ServiceError(
+            "Please correct the highlighted fields.",
+            422,
+            {"name": "Enter a department name of 2 to 80 characters."},
+        )
+    description = str((data or {}).get("description") or "").strip() or None
+    if description and len(description) > 500:
+        raise ServiceError(
+            "Please correct the highlighted fields.",
+            422,
+            {"description": "Description must be 500 characters or fewer."},
+        )
+    payload = {"name": name, "description": description}
+    if "is_active" in (data or {}):
+        payload["is_active"] = str(data.get("is_active")).lower() not in ("false", "0", "no")
+    code = str((data or {}).get("department_code") or "").strip()
+    if code:
+        if len(code) > 40:
+            raise ServiceError(
+                "Please correct the highlighted fields.",
+                422,
+                {"department_code": "Department code must be 40 characters or fewer."},
+            )
+        payload["department_code"] = code
+    manager_id = str((data or {}).get("manager_id") or "").strip() or None
+    if manager_id:
+        if not UUID_RE.match(manager_id):
+            raise ServiceError(
+                "Please correct the highlighted fields.",
+                422,
+                {"manager_id": "Manager not found."},
+            )
+        manager = _rows("/rest/v1/employees?select=id,status&id=eq." + quote(manager_id, safe=""))
+        if not manager or manager[0].get("status") != "active":
+            raise ServiceError(
+                "Please correct the highlighted fields.",
+                422,
+                {"manager_id": "Choose an active employee as the manager."},
+            )
+        payload["manager_employee_id"] = manager_id
+    elif "manager_id" in (data or {}):
+        payload["manager_employee_id"] = None
+    _status, rows = supabase_request(
+        "PATCH",
+        "/rest/v1/departments?id=eq." + quote(str(department_id), safe=""),
+        payload,
+        {"Prefer": "return=representation"},
+    )
+    if not rows:
+        raise ServiceError("Department not found.", 404)
+    row = rows[0]
+    counted = _rows(
+        "/rest/v1/employees?select=id&department_id=eq." + quote(str(department_id), safe="")
+    )
+    return {
+        "id": row.get("id"),
+        "name": row.get("name"),
+        "department_code": row.get("department_code") or "",
+        "description": row.get("description"),
+        "is_active": row.get("is_active") is not False,
+        "manager_id": row.get("manager_employee_id"),
+        "manager_name": None,
+        "employee_count": len(counted),
+        "source": "supabase",
+    }
+
+
+def delete_shared_department(department_id):
+    user = _user()
+    if user is None or user.role not in ADMIN_ROLES:
+        raise ServiceError("You do not have permission to manage departments.", 403)
+    if not UUID_RE.match(str(department_id)):
+        raise ServiceError("Department not found.", 404)
+    existing = _rows("/rest/v1/departments?select=id,name&id=eq." + quote(str(department_id), safe=""))
+    if not existing:
+        raise ServiceError("Department not found.", 404)
+    assigned = _rows(
+        "/rest/v1/employees?select=id&department_id=eq." + quote(str(department_id), safe="")
+    )
+    if assigned:
+        raise ServiceError(
+            "Reassign or remove this department's employees before deleting it.",
+            409,
+        )
+    supabase_request("DELETE", "/rest/v1/departments?id=eq." + quote(str(department_id), safe=""))
+    return {"message": "Department deleted."}
+
+
+def assign_shared_department(employee_id, department_id):
+    user = _user()
+    if user is None or user.role not in ADMIN_ROLES:
+        raise ServiceError("You do not have permission to assign departments.", 403)
+    if not UUID_RE.match(str(employee_id)):
+        raise ServiceError("Employee not found.", 404)
+    current = _rows("/rest/v1/employees?select=id&id=eq." + quote(str(employee_id), safe=""))
+    if not current:
+        raise ServiceError("Employee not found.", 404)
+    resolved = _assert_shared_department_id(department_id, allow_blank=True)
+    _status, rows = supabase_request(
+        "PATCH",
+        "/rest/v1/employees?id=eq." + quote(str(employee_id), safe=""),
+        {"department_id": resolved},
+        {"Prefer": "return=representation"},
+    )
+    if not rows:
+        raise ServiceError("Employee not found.", 404)
+    refreshed = _rows(
+        "/rest/v1/employees?select=*,team_leaders(name),departments!employees_department_id_fkey(name)&id=eq."
+        + quote(str(employee_id), safe="")
+    )
+    return _employee_dict(refreshed[0] if refreshed else rows[0], include_sensitive=True)
+
+
+def export_shared_employees(args, include_sensitive):
+    """Build employee CSV rows from Supabase, including department names."""
+    department_id = _uuid_filter(args, "department_id")
+    leader_filter = _uuid_filter(args, "team_leader_id")
+    if department_id is False or leader_filter is False:
+        return []
+    filters = ["select=*,team_leaders(name),departments!employees_department_id_fkey(name)"]
+    search = str(args.get("search") or "").strip()[:100]
+    if search and not _SAFE_SEARCH.match(search):
+        return []
+    if search:
+        safe = quote(f"*{search}*", safe="")
+        filters.append(
+            f"or=(full_name.ilike.{safe},employee_code.ilike.{safe},email.ilike.{safe},phone.ilike.{safe},job_title.ilike.{safe})"
+        )
+    status = str(args.get("status") or "").strip()
+    if status in ("active", "inactive"):
+        filters.append(f"status=eq.{status}")
+    if department_id:
+        filters.append("department_id=eq." + quote(department_id, safe=""))
+    if leader_filter:
+        filters.append("team_leader_id=eq." + quote(leader_filter, safe=""))
+    filters.append("order=full_name.asc")
+    scope = _scope("id")
+    user = _user()
+    if user is not None and user.role == "team_leader":
+        scope = _scope("team_leader_id")
+    rows = _rows("/rest/v1/employees?" + "&".join(filters) + scope)
+    if user is not None and user.role == "team_leader":
+        leader_id = str(own_team_leader_id() or "")
+        rows = [row for row in rows if str(row.get("team_leader_id") or "") == leader_id and leader_id]
+    return [_employee_dict(row, include_sensitive) for row in rows]
 
 
 def list_team_leaders():
@@ -362,6 +585,8 @@ def list_team_leaders():
         {
             "id": row["id"],
             "name": row["name"],
+            # Alias used by enrollment and some HR forms that expect full_name.
+            "full_name": row["name"],
             "is_active": bool(row.get("is_active")),
             "phone": row.get("phone"),
             "photo_path": row.get("photo_path"),
@@ -375,6 +600,18 @@ def list_team_leaders():
     ]
 
 
+def _attendance_clock(value):
+    """Normalize timestamptz / time values to HH:MM for the UI."""
+    if not value:
+        return None
+    text = str(value)
+    if "T" in text:
+        text = text.split("T", 1)[1]
+    text = text.split("+", 1)[0].split("Z", 1)[0]
+    text = text[:5]
+    return text or None
+
+
 def _attendance_dict(row):
     employee = row.get("employees") or {}
     worked = row.get("worked_minutes")
@@ -384,8 +621,8 @@ def _attendance_dict(row):
         "employee_name": employee.get("full_name") if isinstance(employee, dict) else None,
         "employee_code": employee.get("employee_code") if isinstance(employee, dict) else None,
         "date": row.get("work_date"),
-        "check_in": row.get("check_in"),
-        "check_out": row.get("check_out"),
+        "check_in": _attendance_clock(row.get("check_in")),
+        "check_out": _attendance_clock(row.get("check_out")),
         "status": row.get("status"),
         "working_hours": round((worked or 0) / 60, 2),
         "notes": row.get("note"),
@@ -456,7 +693,7 @@ def list_leaves(_args):
 
 def list_payroll(_args):
     page = _paged(
-        "/rest/v1/payroll_records?select=*,employees(full_name,employee_code),payroll_periods(year,month)&order=created_at.desc"
+        "/rest/v1/payroll_records?select=*,employees(full_name,employee_code),payroll_periods!payroll_records_payroll_period_id_fkey(year,month)&order=created_at.desc"
     )
     items = []
     for row in page["items"]:
@@ -481,6 +718,17 @@ def list_payroll(_args):
                 "net_salary": _number(row.get("net_salary")),
                 "payment_status": row.get("payment_status"),
                 "payment_date": row.get("payment_date"),
+                "lifecycle_status": row.get("lifecycle_status") or "draft",
+                "accountant_approved": bool(
+                    ((row.get("calculation_snapshot") or {}) if isinstance(row.get("calculation_snapshot"), dict) else {}).get(
+                        "accountant_approved_at"
+                    )
+                ),
+                "accountant_approved_at": (
+                    ((row.get("calculation_snapshot") or {}) if isinstance(row.get("calculation_snapshot"), dict) else {}).get(
+                        "accountant_approved_at"
+                    )
+                ),
                 "notes": None,
                 "created_by": row.get("created_by"),
                 "created_by_name": None,
@@ -504,37 +752,107 @@ def visible_hrids():
             "/rest/v1/employees?select=employee_code&team_leader_id=eq." + quote(str(leader_id), safe="")
         )
         return {str(row.get("employee_code") or "") for row in rows if row.get("employee_code")}
+    # Agents can read their whole team's weekly roster (read-only) so they can
+    # pick a teammate for day/off swaps. Writes stay blocked on the route.
     employee_id = own_employee_id()
     if not employee_id:
         return set()
-    rows = _rows("/rest/v1/employees?select=employee_code&id=eq." + quote(str(employee_id), safe=""))
+    me = _rows("/rest/v1/employees?select=employee_code,team_leader_id&id=eq." + quote(str(employee_id), safe=""))
+    if not me:
+        return set()
+    leader_id = me[0].get("team_leader_id")
+    if not leader_id:
+        code = me[0].get("employee_code")
+        return {str(code)} if code else set()
+    rows = _rows(
+        "/rest/v1/employees?select=employee_code&team_leader_id=eq." + quote(str(leader_id), safe="")
+    )
     return {str(row.get("employee_code") or "") for row in rows if row.get("employee_code")}
 
 
 def organization_dashboard():
     today = local_today()
-    employees = _rows("/rest/v1/employees?select=id,full_name,employee_code,status,team_leader_id,created_at,photo_path&order=created_at.desc")
+    employees = _rows(
+        "/rest/v1/employees?select=id,full_name,employee_code,status,team_leader_id,department_id,created_at,photo_path"
+        "&order=created_at.desc"
+    )
     leaders = _rows("/rest/v1/team_leaders?select=id,name")
-    names = {row["id"]: row["name"] for row in leaders}
-    counts = {}
+    departments = _rows("/rest/v1/departments?select=id,name")
+    leader_names = {row["id"]: row["name"] for row in leaders}
+    department_names = {row["id"]: row["name"] for row in departments}
+    leader_counts = {}
+    department_counts = {}
+    unassigned_departments = 0
     for row in employees:
         leader_id = row.get("team_leader_id")
-        label = names.get(leader_id, "Unassigned")
-        counts[label] = counts.get(label, 0) + 1
+        leader_label = leader_names.get(leader_id, "Unassigned")
+        leader_counts[leader_label] = leader_counts.get(leader_label, 0) + 1
+        department_id = row.get("department_id")
+        if not department_id:
+            unassigned_departments += 1
+            continue
+        department_label = department_names.get(department_id, "Unknown")
+        department_counts[department_label] = department_counts.get(department_label, 0) + 1
+    department_distribution = [
+        {"department": name, "count": count}
+        for name, count in sorted(department_counts.items(), key=lambda item: (-item[1], item[0]))
+    ]
+    if unassigned_departments:
+        department_distribution.append({"department": "Unassigned", "count": unassigned_departments})
     overview = []
     for offset in range(6, -1, -1):
         day = today - timedelta(days=offset)
         overview.append({"date": day.isoformat(), "present": 0, "late": 0, "half_day": 0, "absent": 0})
     active = sum(1 for row in employees if row.get("status") == "active")
+    from app.services.remote_payroll import payment_board as remote_payment_board
+
+    try:
+        payments = remote_payment_board(limit=25)
+    except Exception:
+        payments = {"pending_payments": 0, "paid_payments": 0, "items": []}
+    compensation_board = {"employees": [], "due_count": 0, "total_compensation_minutes": 0, "as_of": None}
+    today_roster = []
+    try:
+        from app.services.remote_attendance import admin_compensation_today
+
+        compensation_board = admin_compensation_today()
+        for row in compensation_board.get("employees") or []:
+            balance = row.get("balance") or {}
+            if not row.get("checked_in") and not (balance.get("remaining_compensation_minutes") or 0):
+                continue
+            state = None
+            if row.get("status") == "late" or (balance.get("late_minutes") or 0) > 0:
+                state = "working_late" if balance.get("open") else "late"
+            elif balance.get("open"):
+                state = "working"
+            elif row.get("checked_in"):
+                state = row.get("status") or "present"
+            today_roster.append(
+                {
+                    "employee_id": row["employee_id"],
+                    "employee_name": row.get("employee_name"),
+                    "employee_code": row.get("employee_code"),
+                    "state": state,
+                    "check_in": None,
+                    "compensation_minutes": row.get("compensation_minutes") or 0,
+                    "overtime_minutes": balance.get("overtime_minutes") or 0,
+                    "morning_overtime_minutes": balance.get("morning_overtime_minutes") or 0,
+                    "night_overtime_minutes": balance.get("night_overtime_minutes") or 0,
+                    "balance": balance,
+                }
+            )
+    except Exception:
+        compensation_board = {"employees": [], "due_count": 0, "total_compensation_minutes": 0, "as_of": None}
+        today_roster = []
     return {
         "scope": "organization",
         "total_employees": len(employees),
         "active_employees": active,
         "inactive_employees": len(employees) - active,
-        "present_today": 0,
+        "present_today": sum(1 for row in (compensation_board.get("employees") or []) if row.get("checked_in")),
         "absent_today": 0,
-        "late_today": 0,
-        "working_now": 0,
+        "late_today": sum(1 for row in (compensation_board.get("employees") or []) if (row.get("balance") or {}).get("late_minutes")),
+        "working_now": sum(1 for row in (compensation_board.get("employees") or []) if (row.get("balance") or {}).get("open")),
         "on_leave_today": 0,
         "attendance_percentage": None,
         "attendance_attended": 0,
@@ -542,11 +860,17 @@ def organization_dashboard():
         "overtime_hours": 0,
         "monthly_payroll": 0,
         "payroll_month": f"{today.year:04d}-{today.month:02d}",
+        "pending_payments": payments.get("pending_payments") or 0,
+        "paid_payments": payments.get("paid_payments") or 0,
+        "payment_board": payments.get("items") or [],
         "pending_leaves": _count("/rest/v1/leave_requests?select=id&status=eq.pending"),
-        "today_roster": [],
+        "today_roster": today_roster,
+        "compensation_board": compensation_board,
         "attendance_overview": overview,
-        "department_distribution": [],
-        "team_leader_distribution": [{"team_leader": name, "count": count} for name, count in sorted(counts.items())],
+        "department_distribution": department_distribution,
+        "team_leader_distribution": [
+            {"team_leader": name, "count": count} for name, count in sorted(leader_counts.items())
+        ],
         "recent_activities": [],
         "recent_employees": [_employee_dict(row, False) for row in employees[:5]],
     }
@@ -567,24 +891,36 @@ def personal_dashboard():
             "recent_activities": [],
         }
     employee = get_employee(employee_id, include_sensitive=False)
-    today = local_today().isoformat()
-    attendance = _rows(
-        "/rest/v1/attendance_records?select=*&employee_id=eq."
-        + quote(str(employee_id), safe="")
-        + f"&work_date=eq.{today}"
-    )
     pending = _count(
         "/rest/v1/leave_requests?select=id&status=eq.pending&employee_id=eq." + quote(str(employee_id), safe="")
     )
+    latest_payment = None
+    try:
+        from app.services.remote_payroll import list_my_payslips
+
+        slips = list_my_payslips().get("items") or []
+        latest_payment = slips[0] if slips else None
+    except Exception:
+        latest_payment = None
+    from app.services.remote_attendance import today_status as remote_today_status
+
+    today_state = remote_today_status()
     return {
         "scope": "personal",
         "linked": True,
         "employee": employee,
-        "today_attendance": _attendance_dict(attendance[0]) if attendance else None,
-        "on_leave_today": False,
+        "today_attendance": today_state.get("attendance"),
+        "on_leave_today": bool(today_state.get("on_leave")) and not today_state.get("attendance"),
         "pending_leaves": pending,
         "approved_leave_days": 0,
         "upcoming_leave": None,
+        "latest_payslip": latest_payment,
+        "payroll_status": (latest_payment or {}).get("lifecycle_status"),
+        "payment_status": (latest_payment or {}).get("payment_status"),
+        "compensation_minutes": today_state.get("compensation_minutes") or 0,
+        "balance": today_state.get("balance"),
+        "can_check_in": today_state.get("can_check_in"),
+        "can_check_out": today_state.get("can_check_out"),
         "recent_activities": [],
     }
 
@@ -671,7 +1007,7 @@ def _photo_upload(file_storage, person_id, folder="employees"):
 
 def create_employee(data, photo_file=None):
     user = _user()
-    if user is None or user.role not in ("super_admin", "team_leader"):
+    if user is None or user.role not in (*ADMIN_ROLES, "team_leader"):
         raise ServiceError("You do not have permission to create shared employee records.", 403)
     from app.services.supabase_api import supabase_request
 
@@ -686,6 +1022,7 @@ def create_employee(data, photo_file=None):
     leader = _rows("/rest/v1/team_leaders?select=id,is_active&id=eq." + quote(team_leader_id, safe=""))
     if not leader or not leader[0].get("is_active"):
         raise ServiceError("Choose an active team leader.", 422, {"team_leader_id": "Choose an active team leader."})
+    department_id = _assert_shared_department_id(data.get("department_id"), allow_blank=True)
     salary_value = 0 if user.role == "team_leader" else float(data.get("salary") or 0)
     payload = {
         "full_name": str(data.get("full_name") or "").strip(),
@@ -695,7 +1032,7 @@ def create_employee(data, photo_file=None):
         "gender": str(data.get("gender") or "").strip() or None,
         "date_of_birth": data.get("date_of_birth") or None,
         "nationality": str(data.get("nationality") or "").strip() or None,
-        "department_id": str(data.get("department_id") or "").strip() or None,
+        "department_id": department_id,
         "team_leader_id": team_leader_id,
         "job_title": str(data.get("job_title") or "").strip() or None,
         "employment_type": data.get("employment_type") or "full_time",
@@ -707,6 +1044,8 @@ def create_employee(data, photo_file=None):
         "emergency_contact_relationship": str(data.get("emergency_contact_relationship") or "").strip() or None,
         "external_bp_id": str(data.get("external_ref") or "").strip() or None,
     }
+    if user.role in ADMIN_ROLES:
+        payload.update(_leave_service_fields(data))
     if not payload["full_name"]:
         raise ServiceError("Enter the employee's full name.", 422, {"full_name": "Full name is required."})
     if not payload["phone"] or len(payload["phone"]) > 30:
@@ -725,7 +1064,16 @@ def create_employee(data, photo_file=None):
     if len(reason) < 3 or len(reason) > 500:
         raise ServiceError("Enter a reason for the team leader assignment.", 422,
                            {"team_leader_reason": "Enter a reason of 3 to 500 characters."})
-    status, rows = supabase_request("POST", "/rest/v1/rpc/hr_create_employee", {"p": payload})
+    # hr_create_employee inserts core directory fields; leave entitlement factors are patched after create.
+    leave_keys = {
+        "previous_service_years",
+        "previous_service_verified",
+        "has_disability",
+        "short_stature",
+        "hazardous_work",
+    }
+    create_payload = {key: value for key, value in payload.items() if key not in leave_keys}
+    status, rows = supabase_request("POST", "/rest/v1/rpc/hr_create_employee", {"p": create_payload})
     if not isinstance(rows, list) or not rows:
         raise ServiceError("Supabase did not return the created employee.", 502)
     row = rows[0]
@@ -736,11 +1084,16 @@ def create_employee(data, photo_file=None):
             "reason": reason, "changed_by": session.get("auth_user_id") or None,
         }
         supabase_request("POST", "/rest/v1/team_leader_history", history_payload)
+        patch = {}
+        if user.role in ADMIN_ROLES:
+            patch.update(_leave_service_fields(data))
         photo_path = _photo_upload(photo_file, row["id"]) if photo_file else None
         if photo_path:
+            patch["photo_path"] = photo_path
+        if patch:
             _status, updated = supabase_request(
                 "PATCH", "/rest/v1/employees?id=eq." + quote(str(row["id"]), safe=""),
-                {"photo_path": photo_path}, {"Prefer": "return=representation"}
+                patch, {"Prefer": "return=representation"}
             )
             if updated:
                 row = updated[0]
@@ -755,7 +1108,22 @@ def create_employee(data, photo_file=None):
         except Exception:
             pass
         raise
-    return _employee_dict(row, True)
+    result = _employee_dict(row, True)
+    # Optional admin login + temporary password at create time.
+    raw_password = data.get("password") if isinstance(data, dict) else None
+    if user.role in ADMIN_ROLES and isinstance(raw_password, str) and raw_password.strip():
+        from app.services.temp_passwords import _provision_login_with_temporary_password
+
+        provisioned = _provision_login_with_temporary_password(result, password=raw_password.strip())
+        result["issued_temporary_password"] = provisioned.get("temporary_password")
+        result["must_change_password"] = True
+        result["login_created"] = True
+        result["account_security"] = {
+            **(result.get("account_security") or {}),
+            "has_login": True,
+            "must_change_password": True,
+        }
+    return result
 
 
 def reassign_employee_by_bp(data):
@@ -868,6 +1236,19 @@ def update_employee(employee_id, data, photo_file=None):
     salary_value = old.get("basic_salary") or 0
     if user.role in ADMIN_ROLES:
         salary_value = float(data.get("salary") or 0)
+    if user.role in ADMIN_ROLES:
+        department_id = _assert_shared_department_id(data.get("department_id"), allow_blank=True)
+    else:
+        # Team leaders may keep the existing department; they cannot reassign departments.
+        incoming = str(data.get("department_id") or "").strip()
+        current_department = str(old.get("department_id") or "").strip()
+        if incoming and incoming != current_department:
+            raise ServiceError(
+                "You do not have permission to change departments.",
+                403,
+                {"department_id": "Only HR Admin or Super Admin can change departments."},
+            )
+        department_id = current_department or None
     payload = {
         "full_name": str(data.get("full_name") or old.get("full_name")).strip(),
         "email": str(data.get("email") or "").strip() or None,
@@ -876,7 +1257,7 @@ def update_employee(employee_id, data, photo_file=None):
         "gender": str(data.get("gender") or "").strip() or None,
         "date_of_birth": data.get("date_of_birth") or None,
         "nationality": str(data.get("nationality") or "").strip() or None,
-        "department_id": str(data.get("department_id") or "").strip() or None,
+        "department_id": department_id,
         "team_leader_id": team_leader_id,
         "job_title": str(data.get("job_title") or "").strip() or None,
         "employment_type": data.get("employment_type") or "full_time",
@@ -889,17 +1270,72 @@ def update_employee(employee_id, data, photo_file=None):
         "external_bp_id": str(data.get("external_ref") or "").strip() or None,
         "updated_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
     }
+    if user.role in ADMIN_ROLES:
+        payload.update(_leave_service_fields(data))
     from app.services.supabase_api import supabase_request
     if photo_file:
         payload["photo_path"] = _photo_upload(photo_file, employee_id)
     elif str(data.get("remove_photo") or "").lower() in ("1", "true", "yes"):
         payload["photo_path"] = None
-    _status, rows = supabase_request(
-        "PATCH", "/rest/v1/employees?id=eq." + quote(str(employee_id), safe=""),
-        payload, {"Prefer": "return=representation"}
-    )
+
+    # Optimistic concurrency: require the version the client originally read.
+    expected_version = data.get("row_version", data.get("expected_version", old.get("row_version")))
+    try:
+        expected_version = int(expected_version if expected_version is not None else 1)
+    except (TypeError, ValueError) as exc:
+        raise ServiceError(
+            "Employee version is missing or invalid. Refresh the record and try again.",
+            409,
+            {"row_version": "Refresh and retry."},
+        ) from exc
+
+    try:
+        _status, rows = supabase_request(
+            "POST",
+            "/rest/v1/rpc/hr_update_employee_if_version",
+            {
+                "p_employee_id": employee_id,
+                "p_expected_version": expected_version,
+                "p_fields": payload,
+            },
+        )
+    except ServiceError as exc:
+        detail = ""
+        if isinstance(exc.errors, dict):
+            supabase = exc.errors.get("supabase") or {}
+            detail = str((supabase.get("message") if isinstance(supabase, dict) else supabase) or exc.message)
+        lowered = detail.lower()
+        if "employee_version_conflict" in lowered or "p0001" in lowered:
+            raise ServiceError(
+                "This employee was updated by someone else. Refresh the record and try again.",
+                409,
+                {"row_version": "Stale version."},
+            ) from exc
+        if "employee_not_found" in lowered:
+            raise ServiceError("Employee not found.", 404) from exc
+        # Fallback: conditional PATCH on row_version when RPC unavailable.
+        _status, rows = supabase_request(
+            "PATCH",
+            "/rest/v1/employees?id=eq."
+            + quote(str(employee_id), safe="")
+            + f"&row_version=eq.{expected_version}",
+            payload,
+            {"Prefer": "return=representation"},
+        )
+        if not rows:
+            raise ServiceError(
+                "This employee was updated by someone else. Refresh the record and try again.",
+                409,
+                {"row_version": "Stale version."},
+            ) from exc
+    if isinstance(rows, dict):
+        rows = [rows]
     if not rows:
-        raise ServiceError("Supabase did not confirm the employee update.", 502)
+        raise ServiceError(
+            "This employee was updated by someone else. Refresh the record and try again.",
+            409,
+            {"row_version": "Stale version."},
+        )
     if changing_leader:
         supabase_request("POST", "/rest/v1/team_leader_history", {
             "employee_id": employee_id,
