@@ -4,7 +4,7 @@ The service-role key stays in this process. These calls do not insert, update, o
 """
 
 import re
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import quote
 
 from flask import current_app, g, request, session
@@ -770,6 +770,189 @@ def visible_hrids():
     return {str(row.get("employee_code") or "") for row in rows if row.get("employee_code")}
 
 
+def _schedule_weekday(day):
+    """Map a Python date to weekly_schedules.weekday (Sun=0 … Fri=5, Sat=6)."""
+    return (day.weekday() + 1) % 7
+
+
+def _parse_iso_date(value):
+    if not value:
+        return None
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    text = str(value)[:10]
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _activity_is_important(action, entity_type):
+    action = str(action or "").lower()
+    entity = str(entity_type or "").lower().rstrip("s")
+    if action in {"delete", "reject", "pay"} or "password" in action or "payment" in action:
+        return True
+    if entity in {"leave_request", "payroll_record", "attendance_record", "registration_request", "notification"}:
+        return True
+    if entity in {"employee", "team_leader"} and action in {"insert", "delete"}:
+        return True
+    return False
+
+
+def _activity_where_to_look(entity_type):
+    entity = str(entity_type or "").lower()
+    mapping = {
+        "leave_requests": "Open Leave from the left menu to review requests.",
+        "leave_request": "Open Leave from the left menu to review requests.",
+        "payroll_records": "Open Payroll from the left menu for payslips and payment sign-off.",
+        "payroll_record": "Open Payroll from the left menu for payslips and payment sign-off.",
+        "payroll_periods": "Open Payroll from the left menu for this month’s payroll period.",
+        "attendance_records": "Open Attendance from the left menu for punches and lateness.",
+        "attendance_record": "Open Attendance from the left menu for punches and lateness.",
+        "employees": "Open Employees from the left menu for the full people directory.",
+        "employee": "Open Employees from the left menu for the full people directory.",
+        "team_leaders": "Open Team leaders from the left menu.",
+        "team_leader": "Open Team leaders from the left menu.",
+        "departments": "Open Departments from the left menu.",
+        "department": "Open Departments from the left menu.",
+        "weekly_schedules": "Open Schedules from the left menu for the weekly roster.",
+        "weekly_schedule": "Open Schedules from the left menu for the weekly roster.",
+        "registration_requests": "Open Users / registrations to approve new sign-ups.",
+        "registration_request": "Open Users / registrations to approve new sign-ups.",
+        "notifications": "Open the bell icon in the top bar for alerts.",
+        "notification": "Open the bell icon in the top bar for alerts.",
+    }
+    return mapping.get(entity, "Open the matching page from the left menu for the full record.")
+
+
+def _activity_age_days(created_at, today=None):
+    day = _parse_iso_date(str(created_at or "")[:10])
+    if not day:
+        return 0
+    base = today or local_today()
+    return max(0, (base - day).days)
+
+
+def _recent_activities(limit=40, employee_id=None):
+    """Return dashboard activity from the last 14 days only."""
+    today = local_today()
+    since = (today - timedelta(days=14)).isoformat()
+    cap = max(1, min(int(limit or 40), 80))
+    path = (
+        "/rest/v1/activity_logs?select=id,action,entity_type,entity_id,summary,metadata,actor_user_id,created_at"
+        f"&created_at=gte.{since}T00:00:00Z&order=created_at.desc&limit={cap}"
+    )
+    if employee_id:
+        path += "&entity_id=eq." + quote(str(employee_id), safe="")
+    try:
+        rows = _rows(path)
+    except Exception:
+        try:
+            path = (
+                "/rest/v1/dashboard_recent_activities?select=id,action,entity_type,entity_id,summary,metadata,actor_user_id,created_at,age_days"
+                f"&order=created_at.desc&limit={cap}"
+            )
+            if employee_id:
+                path += "&entity_id=eq." + quote(str(employee_id), safe="")
+            rows = _rows(path)
+        except Exception:
+            return []
+    actor_ids = sorted({row.get("actor_user_id") for row in rows if row.get("actor_user_id")})
+    profiles = {}
+    if actor_ids:
+        try:
+            quoted = ",".join(quote(str(item), safe="") for item in actor_ids)
+            for profile in _rows(
+                "/rest/v1/profiles?select=id,full_name,avatar_path,updated_at&id=in.(" + quoted + ")"
+            ):
+                profiles[profile["id"]] = profile
+        except Exception:
+            profiles = {}
+    activities = []
+    for row in rows:
+        age_days = row.get("age_days")
+        if age_days is None:
+            age_days = _activity_age_days(row.get("created_at"), today)
+        try:
+            age_days = int(age_days)
+        except (TypeError, ValueError):
+            age_days = 0
+        if age_days > 14:
+            continue
+        action = row.get("action") or ""
+        entity_type = row.get("entity_type") or ""
+        profile = profiles.get(row.get("actor_user_id")) or {}
+        details = (row.get("summary") or "").strip() or f"{entity_type} {action}".strip()
+        important = _activity_is_important(action, entity_type)
+        activities.append(
+            {
+                "id": row.get("id"),
+                "action": action,
+                "entity_type": entity_type,
+                "entity_id": row.get("entity_id"),
+                "details": details,
+                "created_at": row.get("created_at"),
+                "age_days": age_days,
+                "user_name": profile.get("full_name") or "System",
+                "user_photo_path": profile.get("avatar_path"),
+                "user_photo_updated_at": profile.get("updated_at"),
+                "important": important,
+                "where_to_look": _activity_where_to_look(entity_type),
+            }
+        )
+    return activities
+
+
+def _approved_leave_on(day, leave_rows):
+    matched = set()
+    for leave in leave_rows:
+        start = _parse_iso_date(leave.get("start_date"))
+        end = _parse_iso_date(leave.get("end_date"))
+        if start and end and start <= day <= end:
+            emp = leave.get("employee_id")
+            if emp:
+                matched.add(emp)
+    return matched
+
+
+def _attendance_day_bucket(day, attendance_by_day, leave_ids, scheduled_ids):
+    rows = attendance_by_day.get(day.isoformat(), [])
+    present = late = half = absent = 0
+    seen = set()
+    for row in rows:
+        emp = row.get("employee_id")
+        if emp:
+            seen.add(emp)
+        status = str(row.get("status") or "").lower()
+        if status == "late" or (row.get("late_minutes") or 0) > 0:
+            late += 1
+        elif status == "half_day":
+            half += 1
+        elif status == "absent":
+            absent += 1
+        elif status in {"present", "working"} or row.get("check_in"):
+            present += 1
+        else:
+            present += 1
+    on_leave = 0
+    for emp in leave_ids:
+        if emp in seen:
+            continue
+        on_leave += 1
+    for emp in scheduled_ids:
+        if emp in seen or emp in leave_ids:
+            continue
+        absent += 1
+    return {
+        "date": day.isoformat(),
+        "present": present,
+        "late": late,
+        "half_day": half,
+        "on_leave": on_leave,
+        "absent": absent,
+    }
+
+
 def organization_dashboard():
     today = local_today()
     employees = _rows(
@@ -799,11 +982,113 @@ def organization_dashboard():
     ]
     if unassigned_departments:
         department_distribution.append({"department": "Unassigned", "count": unassigned_departments})
+
+    active_employees = [row for row in employees if row.get("status") == "active"]
+    active_ids = {row["id"] for row in active_employees}
+    active = len(active_employees)
+    window_start = today - timedelta(days=6)
+
+    try:
+        attendance_rows = _rows(
+            "/rest/v1/attendance_records?select=employee_id,work_date,status,late_minutes,overtime_minutes,check_in,check_out"
+            f"&work_date=gte.{window_start.isoformat()}&work_date=lte.{today.isoformat()}&order=work_date.asc"
+        )
+    except Exception:
+        attendance_rows = []
+    attendance_by_day = {}
+    for row in attendance_rows:
+        day_key = str(row.get("work_date") or "")[:10]
+        attendance_by_day.setdefault(day_key, []).append(row)
+
+    leave_path = (
+        "/rest/v1/leave_requests?select=id,employee_id,start_date,end_date,status"
+        f"&status=eq.approved&start_date=lte.{today.isoformat()}&end_date=gte.{window_start.isoformat()}"
+    )
+    try:
+        leave_rows = _rows(leave_path)
+    except Exception:
+        leave_rows = []
+
+    try:
+        schedule_rows = _rows(
+            "/rest/v1/weekly_schedules?select=employee_id,weekday,is_rest_day"
+            "&or=(effective_to.is.null,effective_to.gte." + today.isoformat() + ")"
+        )
+    except Exception:
+        schedule_rows = []
+    scheduled_by_weekday = {index: set() for index in range(7)}
+    for row in schedule_rows:
+        emp = row.get("employee_id")
+        if not emp or emp not in active_ids:
+            continue
+        if row.get("is_rest_day"):
+            continue
+        try:
+            weekday = int(row.get("weekday"))
+        except (TypeError, ValueError):
+            continue
+        if weekday in scheduled_by_weekday:
+            scheduled_by_weekday[weekday].add(emp)
+
     overview = []
     for offset in range(6, -1, -1):
         day = today - timedelta(days=offset)
-        overview.append({"date": day.isoformat(), "present": 0, "late": 0, "half_day": 0, "absent": 0})
-    active = sum(1 for row in employees if row.get("status") == "active")
+        leave_ids = _approved_leave_on(day, leave_rows) & active_ids
+        scheduled_ids = scheduled_by_weekday.get(_schedule_weekday(day), set())
+        overview.append(_attendance_day_bucket(day, attendance_by_day, leave_ids, scheduled_ids))
+
+    today_key = today.isoformat()
+    today_attendance = attendance_by_day.get(today_key, [])
+    today_leave_ids = _approved_leave_on(today, leave_rows) & active_ids
+    today_scheduled = scheduled_by_weekday.get(_schedule_weekday(today), set())
+    checked_in_ids = {
+        row.get("employee_id")
+        for row in today_attendance
+        if row.get("employee_id") and (row.get("check_in") or str(row.get("status") or "").lower() in {"present", "late", "half_day", "working"})
+    }
+    late_today = sum(
+        1
+        for row in today_attendance
+        if str(row.get("status") or "").lower() == "late" or (row.get("late_minutes") or 0) > 0
+    )
+    working_now = sum(1 for row in today_attendance if row.get("check_in") and not row.get("check_out"))
+    absent_today = sum(
+        1
+        for emp in today_scheduled
+        if emp not in checked_in_ids and emp not in today_leave_ids
+    ) + sum(1 for row in today_attendance if str(row.get("status") or "").lower() == "absent")
+    on_leave_today = sum(1 for emp in today_leave_ids if emp not in checked_in_ids)
+    attendance_expected = len(today_scheduled - today_leave_ids) or len(checked_in_ids)
+    attendance_attended = len(checked_in_ids)
+    attendance_percentage = (
+        None if attendance_expected == 0 else round(attendance_attended * 100 / attendance_expected, 1)
+    )
+
+    month_start = today.replace(day=1).isoformat()
+    try:
+        month_attendance = _rows(
+            "/rest/v1/attendance_records?select=overtime_minutes"
+            f"&work_date=gte.{month_start}&work_date=lte.{today.isoformat()}"
+        )
+        overtime_hours = round(sum(int(row.get("overtime_minutes") or 0) for row in month_attendance) / 60, 2)
+    except Exception:
+        overtime_hours = 0
+
+    monthly_payroll = 0
+    try:
+        periods = _rows(
+            "/rest/v1/payroll_periods?select=id"
+            f"&year=eq.{today.year}&month=eq.{today.month}&limit=1"
+        )
+        if periods:
+            pays = _rows(
+                "/rest/v1/payroll_records?select=net_salary"
+                "&payroll_period_id=eq." + quote(str(periods[0]["id"]), safe="")
+            )
+            monthly_payroll = round(sum(_number(row.get("net_salary")) or 0 for row in pays), 2)
+    except Exception:
+        monthly_payroll = 0
+
     from app.services.remote_payroll import payment_board as remote_payment_board
 
     try:
@@ -841,24 +1126,40 @@ def organization_dashboard():
                     "balance": balance,
                 }
             )
+        if compensation_board.get("employees"):
+            late_today = max(
+                late_today,
+                sum(1 for row in (compensation_board.get("employees") or []) if (row.get("balance") or {}).get("late_minutes")),
+            )
+            working_now = max(
+                working_now,
+                sum(1 for row in (compensation_board.get("employees") or []) if (row.get("balance") or {}).get("open")),
+            )
+            attendance_attended = max(
+                attendance_attended,
+                sum(1 for row in (compensation_board.get("employees") or []) if row.get("checked_in")),
+            )
+            if attendance_expected:
+                attendance_percentage = round(attendance_attended * 100 / attendance_expected, 1)
     except Exception:
         compensation_board = {"employees": [], "due_count": 0, "total_compensation_minutes": 0, "as_of": None}
         today_roster = []
+
     return {
         "scope": "organization",
         "total_employees": len(employees),
         "active_employees": active,
         "inactive_employees": len(employees) - active,
-        "present_today": sum(1 for row in (compensation_board.get("employees") or []) if row.get("checked_in")),
-        "absent_today": 0,
-        "late_today": sum(1 for row in (compensation_board.get("employees") or []) if (row.get("balance") or {}).get("late_minutes")),
-        "working_now": sum(1 for row in (compensation_board.get("employees") or []) if (row.get("balance") or {}).get("open")),
-        "on_leave_today": 0,
-        "attendance_percentage": None,
-        "attendance_attended": 0,
-        "attendance_expected": 0,
-        "overtime_hours": 0,
-        "monthly_payroll": 0,
+        "present_today": attendance_attended,
+        "absent_today": absent_today,
+        "late_today": late_today,
+        "working_now": working_now,
+        "on_leave_today": on_leave_today,
+        "attendance_percentage": attendance_percentage,
+        "attendance_attended": attendance_attended,
+        "attendance_expected": attendance_expected,
+        "overtime_hours": overtime_hours,
+        "monthly_payroll": monthly_payroll,
         "payroll_month": f"{today.year:04d}-{today.month:02d}",
         "pending_payments": payments.get("pending_payments") or 0,
         "paid_payments": payments.get("paid_payments") or 0,
@@ -871,8 +1172,9 @@ def organization_dashboard():
         "team_leader_distribution": [
             {"team_leader": name, "count": count} for name, count in sorted(leader_counts.items())
         ],
-        "recent_activities": [],
+        "recent_activities": _recent_activities(40),
         "recent_employees": [_employee_dict(row, False) for row in employees[:5]],
+        "live": True,
     }
 
 
@@ -921,7 +1223,8 @@ def personal_dashboard():
         "balance": today_state.get("balance"),
         "can_check_in": today_state.get("can_check_in"),
         "can_check_out": today_state.get("can_check_out"),
-        "recent_activities": [],
+        "recent_activities": _recent_activities(10, employee_id=employee_id),
+        "live": True,
     }
 
 

@@ -10,9 +10,15 @@ Employees can submit a registration from the sign-in page. It stays pending and 
 
 This copy can be shown to an authorised VXI HR or HRIS team as a local evaluation of an Egypt operations companion that would sit beside Workday. VXI has not approved it, and Workday is not connected. The direction, the gaps, and the order of later work are in [Evaluation direction for VXI Egypt](#evaluation-direction-for-vxi-egypt). No VXI screen, site, client, probation date, or contract-renewal date was added for that review.
 
-## Recent changes (30 November – 7 December 2026)
+## Recent changes (30 November – 8 December 2026)
 
 ### Added
+
+- **Live Super Admin / HR Dashboard** — the organisation dashboard now reads live Supabase figures for attendance today, late, working now, absent, on leave, compensation due, overtime this month, payroll this month, pending leave, and payment sign-off counts. Metric cards and Attendance overview open a plain-language summary popup that says where to open the full page (Attendance, Leave, Payroll, Employees).
+  - **Auto refresh:** `useRealtimeRefresh` listens to Supabase `dashboard_refresh_signals` (with quiet ~30s poll fallback). Background refresh never flashes a generic “Request failed” banner for Super Admin.
+  - **Recent activity:** scrollable vertical list (pill scrollbar), items older than **14 days** are hidden, cards are colour-coded by age (today / 1–3 / 4–7 / 8–14 days), and important leave/payroll/attendance/people events are highlighted.
+  - **Supabase migrations (applied):** `202612080001_dashboard_live_refresh_signals.sql`, `202612080002_dashboard_super_admin_activity_window.sql` — signal table + triggers on employees/attendance/leave/payroll/activity/schedules, admin-readable Realtime publication, and `dashboard_recent_activities` (14-day window). Sensitive HR tables stay service-role only; the browser only receives lightweight refresh signals.
+  - **Code:** `remote_hr.organization_dashboard()`, `frontend/src/pages/Dashboard.jsx`, `frontend/src/hooks/useRealtimeRefresh.js`, `backend/app/routes/realtime.py`, resilient `build_dashboard()` fallback shell.
 
 - **Weekly roster membership (add / remove existing agents)** — on **Schedules**, a Super Admin or Team Leader can put a directory employee who already has an account or HRID onto the weekly roster, or take them off it, without creating or deleting the employee record.
   - **UI:** **Add agent to roster** (page header and Weekly roster panel) opens a search of people who are in `employees` but have no `weekly_schedules` rows; exact HRID entry is also supported. Each roster row has **Remove** with a confirm dialog.
@@ -93,7 +99,7 @@ This copy can be shown to an authorised VXI HR or HRIS team as a local evaluatio
 - Schedule swaps and marketplace require Supabase. Marketplace matching is department-scoped (same `department_id` company-wide) on the weekly roster model; cross-department and calendar-date-only swaps are not built.
 - Adding someone to the weekly roster does not create an employee or login; the person must already exist in the directory. Removing them from the roster does not delete the employee. New employee creates still do not auto-seed seven schedule rows.
 - Enrollment document checklists are an operational control, not a legal-compliance certificate; HR must confirm mandatory items against current Egyptian labour / SI practice and company policy.
-- Concurrency is improved for leave decisions and payroll lifecycle races; large payroll batches still run in-request (no production worker soak), and the UI does not yet subscribe to Supabase Realtime (notifications poll ~45s).
+- Concurrency is improved for leave decisions and payroll lifecycle races; large payroll batches still run in-request (no production worker soak). The **Dashboard** and **Payroll** screens use Realtime refresh signals / quiet polling; the notifications bell still polls about every 45s.
 - SQLite backups via `/api/backups` still copy the local file for recovery drills; they are **not** a substitute for Supabase project backups.
 - The service-role key must never be exposed to the browser or any `VITE_` variable.
 
@@ -107,7 +113,7 @@ This copy can be shown to an authorised VXI HR or HRIS team as a local evaluatio
 - Four roles, enforced on the server: Super Admin, HR Admin, Team Leader, and Employee. Only `100045072` may be Super Admin.
 - In-app notifications in the top bar and on **Notifications**. The bell shows an unread count and a dropdown. Notices cover pending leave for approvers, leave decisions for the employee, attendance correction pending and result, schedule-exchange forward / peer / confirmation / marketplace messages, and document-expiry reminders for administrators (documents due within 30 days). Marking a notice as read updates the inbox. When Supabase is configured, notices are stored in the Supabase `notifications` table.
 - A shared employee directory and team-leader list read from Supabase. People who exist only in the local SQLite file are not added to that directory and do not appear on these screens.
-- A dashboard whose headcount and team-leader counts come from Supabase. Open **Payroll** for payroll figures. The personal dashboard is used for a team leader and an employee. A team leader who has no employee row in Supabase sees an unlinked personal page and still opens Manager for their team.
+- A live organisation dashboard for Super Admin / HR Admin: attendance, leave, payroll, payment sign-off, 7-day attendance overview, and recent activity from Supabase, with clickable summary popups and quiet live refresh. The personal dashboard is used for a team leader and an employee. A team leader who has no employee row in Supabase sees an unlinked personal page and still opens Manager for their team.
 - Departments, with a manager, member counts, and assignment.
 - Team leaders, kept separate from departments. Every employee must have an active team leader, and every change stores a reason and a history. A review API lists unassigned employees and departments whose names collide with team-leader names; that review has no screen yet.
 - Employees, with generated IDs (new remote creates use `HR-######` HRIDs), optional unique BP ID, optional Supabase directory employee id, photos, search, filters, CSV export, and Excel import. An identity-link table maps a local employee to a BP ID and an optional directory UUID. Employee updates can use optimistic `row_version` concurrency when the remote guard path is engaged.

@@ -65,8 +65,14 @@ async function request(path, options = {}) {
     const htmlHint = /requested url was not found/i.test(rawText)
       ? "That API route was not found. Restart the backend so the latest routes are loaded."
       : "";
+    const fallback =
+      response.status === 403
+        ? "You do not have permission for that action."
+        : response.status >= 500
+          ? "The server hit a temporary problem. Refresh and try again."
+          : "The server did not return a usable response. Refresh and try again.";
     throw new ApiError(
-      payload?.error || htmlHint || rawText.slice(0, 180) || "Request failed.",
+      payload?.error || htmlHint || rawText.slice(0, 180) || fallback,
       response.status,
       payload?.errors || {},
     );
