@@ -11,6 +11,7 @@ const LINKS = [
   { to: "/org-chain", label: "Team structure", icon: "bi-diagram-3-fill", roles: ["super_admin"] },
   { to: "/attendance", label: "Attendance", icon: "bi-clock-history", roles: ["super_admin", "hr_admin", "team_leader", "employee"] },
   { to: "/schedules", label: "Schedules", icon: "bi-calendar-week", roles: ["super_admin", "hr_admin", "team_leader", "employee"] },
+  { to: "/workforce-calendar", label: "Company Workforce Calendar", icon: "bi-building", roles: ["super_admin", "hr_admin", "team_leader", "employee"] },
   { to: "/leaves", label: "Leave", icon: "bi-calendar2-check", roles: ["super_admin", "hr_admin", "team_leader", "employee"] },
   { to: "/leave-calendar", label: "Leave calendar", icon: "bi-calendar3", roles: ["super_admin", "hr_admin", "team_leader", "employee"] },
   { to: "/recruitment", label: "Recruitment", icon: "bi-briefcase", roles: ["super_admin", "hr_admin"], section: "People" },
@@ -24,7 +25,16 @@ const LINKS = [
   { to: "/self-service", label: "Self-service", icon: "bi-person-lines-fill", roles: ["super_admin", "hr_admin", "team_leader", "employee"] },
   { to: "/manager", label: "Manager", icon: "bi-people", roles: ["super_admin", "hr_admin", "team_leader"] },
   { to: "/disciplinary", label: "Disciplinary", icon: "bi-exclamation-diamond", roles: ["super_admin", "hr_admin"] },
+  { to: "/grievances", label: "Grievances", icon: "bi-shield-exclamation", roles: ["super_admin", "hr_admin"] },
   { to: "/lifecycle", label: "Lifecycle", icon: "bi-arrow-left-right", roles: ["super_admin", "hr_admin"] },
+  { to: "/sites", label: "Sites", icon: "bi-geo-alt", roles: ["super_admin", "hr_admin"] },
+  { to: "/workforce", label: "Workforce planning", icon: "bi-people-fill", roles: ["super_admin", "hr_admin"] },
+  { to: "/equipment", label: "Equipment", icon: "bi-laptop", roles: ["super_admin", "hr_admin"] },
+  { to: "/schedule-ops", label: "Schedule templates", icon: "bi-calendar2-range", roles: ["super_admin", "hr_admin"] },
+  { to: "/cases", label: "Cases", icon: "bi-inbox", roles: ["super_admin", "hr_admin", "team_leader", "employee"] },
+  { to: "/notifications", label: "Notifications", icon: "bi-bell", roles: ["super_admin", "hr_admin", "team_leader", "employee"] },
+  { to: "/help", label: "Help & policies", icon: "bi-question-circle", roles: ["super_admin", "hr_admin", "team_leader", "employee"], section: "Support" },
+  { to: "/profile", label: "My Profile", icon: "bi-person-circle", roles: ["super_admin", "hr_admin", "team_leader", "employee"] },
   { to: "/allowances", label: "Allowances", icon: "bi-cash-coin", roles: ["super_admin", "hr_admin"], section: "Administration" },
   { to: "/reconciliation", label: "Reconciliation", icon: "bi-arrow-left-right", roles: ["super_admin", "hr_admin"] },
   { to: "/discrepancies", label: "Discrepancy center", icon: "bi-exclamation-diamond", roles: ["super_admin", "hr_admin"] },
@@ -32,7 +42,6 @@ const LINKS = [
   { to: "/users", label: "Users", icon: "bi-person-gear", roles: ["super_admin"] },
   { to: "/applications", label: "Applications", icon: "bi-person-plus", roles: ["super_admin"] },
   { to: "/settings", label: "Settings", icon: "bi-sliders", roles: ["super_admin"] },
-  { to: "/profile", label: "My Profile", icon: "bi-person-circle", roles: ["team_leader", "employee"] },
 ];
 
 export default function Sidebar({ open, onNavigate }) {

@@ -30,6 +30,7 @@ import OrgChain from "./pages/OrgChain";
 import TeamLeaders from "./pages/TeamLeaders";
 import Users from "./pages/Users";
 import Notifications from "./pages/Notifications";
+import Help from "./pages/Help";
 
 const ADMIN = ["super_admin", "hr_admin"];
 
@@ -56,6 +57,7 @@ export default function App() {
             <Route path="/cases" element={<HrModule moduleKey="cases" />} />
             <Route path="/self-service" element={<HrModule moduleKey="self-service" />} />
             <Route path="/notifications" element={<Notifications />} />
+            <Route path="/help" element={<Help />} />
             <Route element={<ProtectedRoute roles={["super_admin", "hr_admin", "team_leader"]} />}>
               <Route path="/manager" element={<HrModule moduleKey="manager" />} />
             </Route>

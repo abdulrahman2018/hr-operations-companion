@@ -426,6 +426,20 @@ function AgentSchedules({ canEdit, canManageRoster, isAgent, user }) {
               </button>
             )}
             <button type="button" className="btn btn-outline-secondary" onClick={() => downloadCsv("/schedules/supabase/export", "weekly-schedules.xlsx").catch((err) => notify(err.message, "error"))}>Export to Excel</button>
+            <button
+              type="button"
+              className="btn btn-outline-secondary"
+              onClick={async () => {
+                try {
+                  const result = await api.post("/schedules/email-weekly", {});
+                  notify(result.data?.message || `Weekly schedule emailed to ${result.data?.to_email || "your email"}.`, "success");
+                } catch (err) {
+                  notify(err.message, "error");
+                }
+              }}
+            >
+              Email my week
+            </button>
           </>
         )}
       />

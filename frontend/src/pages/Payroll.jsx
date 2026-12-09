@@ -685,6 +685,20 @@ function AgentPayslip() {
             </div>
             <div className="d-flex gap-2">
               <button type="button" className="btn btn-light" onClick={printPayslip}>Print</button>
+              <button
+                type="button"
+                className="btn btn-light"
+                onClick={async () => {
+                  try {
+                    const result = await api.post(`/payroll/${record.id}/email`, {});
+                    notify(result.data?.message || `Payslip emailed to ${result.data?.to_email || "your email"}.`, "success");
+                  } catch (error) {
+                    notify(error.message, "error");
+                  }
+                }}
+              >
+                Email payslip
+              </button>
               {(record.payment_status === "paid" || record.lifecycle_status === "paid") && (
                 <button type="button" className="btn btn-primary" onClick={() => downloadRecordPdf(record)}>Download PDF</button>
               )}
@@ -1544,6 +1558,20 @@ function PayrollDesk() {
           <>
             <button type="button" className="btn btn-light" onClick={() => setPayslipRecord(null)}>Close</button>
             <button type="button" className="btn btn-light" onClick={printPayslip}>Print</button>
+            <button
+              type="button"
+              className="btn btn-light"
+              onClick={async () => {
+                try {
+                  const result = await api.post(`/payroll/${payslipRecord.id}/email`, {});
+                  notify(result.data?.message || `Payslip emailed to ${result.data?.to_email || "your email"}.`, "success");
+                } catch (error) {
+                  notify(error.message, "error");
+                }
+              }}
+            >
+              Email payslip
+            </button>
             {(payslipRecord?.payment_status === "paid" || payslipRecord?.lifecycle_status === "paid") && (
               <button type="button" className="btn btn-primary" onClick={() => downloadRecordPdf(payslipRecord)}>Download PDF</button>
             )}

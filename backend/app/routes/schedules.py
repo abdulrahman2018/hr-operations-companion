@@ -49,6 +49,16 @@ def supabase_mine():
     return json_ok(schedule_for_hrid(employee.employee_code))
 
 
+@bp.post("/email-weekly")
+@login_required
+def email_weekly():
+    from app.services.mailings import email_weekly_schedule
+
+    data, _photo = request_payload()
+    employee_id = (data or {}).get("employee_id")
+    return json_ok(email_weekly_schedule(employee_id))
+
+
 @bp.get("/supabase")
 @login_required
 def supabase_roster():

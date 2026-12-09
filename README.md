@@ -10,9 +10,11 @@ Employees can submit a registration from the sign-in page. It stays pending and 
 
 This copy can be shown to an authorised VXI HR or HRIS team as a local evaluation of an Egypt operations companion that would sit beside Workday. VXI has not approved it, and Workday is not connected. The direction, the gaps, and the order of later work are in [Evaluation direction for VXI Egypt](#evaluation-direction-for-vxi-egypt). No VXI screen, site, client, probation date, or contract-renewal date was added for that review.
 
-## Recent changes (30 November – 8 December 2026)
+## Recent changes (30 November – 9 December 2026)
 
 ### Added
+
+- **Help, policies, theme, contacts, and email delivery (9 Dec 2026)** — in-app **Help & policies** (`/help`) with FAQ, User policy, Security policy, and HR/IT phone + email from Settings. **Light / Dark / System** theme toggle in the top bar and on My profile. Notification preferences now include schedule alerts plus email toggles for payslips and weekly schedules. Payslip **Email** and Schedules **Email my week** queue through `email_outbox` and send when `SMTP_HOST` / `SMTP_FROM` are set. Migration `202612090001_help_theme_email_notification_prefs.sql` (**applied**). Notification mark-read now accepts UUID ids.
 
 - **Live Super Admin / HR Dashboard** — the organisation dashboard now reads live Supabase figures for attendance today, late, working now, absent, on leave, compensation due, overtime this month, payroll this month, pending leave, and payment sign-off counts. Metric cards and Attendance overview open a plain-language summary popup that says where to open the full page (Attendance, Leave, Payroll, Employees).
   - **Auto refresh:** `useRealtimeRefresh` listens to Supabase `dashboard_refresh_signals` (with quiet ~30s poll fallback). Background refresh never flashes a generic “Request failed” banner for Super Admin.
