@@ -1252,3 +1252,7 @@ supabase/
 docs/                administrator, deployment, recovery, cutover, HR expansion verification, payroll calculation / audit, schedule marketplace, enrollment, concurrency audit, PayCare AI verification, operation mode, security audit, and supabase-readiness notes
 README.md
 ```
+
+## Super Admin bulk temporary-password reset
+
+A protected Supabase Edge Function is documented in [docs/ADMIN_BULK_PASSWORD_RESET.md](docs/ADMIN_BULK_PASSWORD_RESET.md). It validates the exclusive Super Admin, preflights existing provisioned accounts and their database roles, updates passwords through Supabase Auth Admin, and sets the profile password-change flag. No temporary credentials belong in Git. The full Flask forced-password-change gate still needs integration from the complete application source before this workflow is considered production-complete.
