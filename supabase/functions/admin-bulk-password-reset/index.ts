@@ -57,7 +57,7 @@ async function roleCodesForUser(admin: SupabaseClient, userId: string): Promise<
   return (roles ?? []).map((row) => String(row.code));
 }
 
-function validatePayload(payload: unknown): { accounts: ResetAccount[] } | { error: string } {
+export function validatePayload(payload: unknown): { accounts: ResetAccount[] } | { error: string } {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return { error: "Request body must be a JSON object." };
   }
@@ -191,7 +191,11 @@ Deno.serve(async (req: Request) => {
 
     let payload: unknown;
     try {
-      payload = await req.json();
+      const rawBody = await req.text();
+      if (new TextEncoder().encode(rawBody).byteLength > 128_000) {
+        return json(413, { error: "Request body is too large." }, requestOrigin);
+      }
+      payload = JSON.parse(rawBody);
     } catch {
       return json(400, { error: "Request body must be valid JSON." }, requestOrigin);
     }
