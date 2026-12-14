@@ -1,6 +1,6 @@
 # HR Management System
 
-A local HR system (also branded **PayCare** / HR Ops in payroll and password docs) for employees, departments, team leaders, lines of business, weekly schedules, the company workforce calendar (Super Admin–only schedule control), named and open schedule exchanges, attendance, Egyptian leave, people operations (including grievances, sites, workforce planning, equipment, cases, and schedule templates), external-person enrollment documents, payroll, payslips, reconciliation, notifications, and reports. The React interface talks to a Flask API. With `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` set, operational data for this build is stored in the Supabase project `sazvbqyolopuvhxhvaom`: Auth, the shared directory, team leaders, departments, schedules and marketplace swaps, attendance punches, leave, payroll (`payroll_periods` / `payroll_records`), allowances, lines of business, notifications, company settings, people-module records, enrollment/document checklists, corrections, door punches, Excel imports, and user / registration provisioning. SQLite at `backend/database/hr_system.db` remains for automated tests (`TESTING=1`), the session user row, optional local-only fallbacks when Supabase keys are missing, and historical reference. It is no longer the production write path for those modules.
+A local HR system (also branded **PayCare** / HR Ops in payroll and password docs) for employees, departments, team leaders, lines of business, weekly schedules, the company workforce calendar (Super Admin–only schedule control), named and open schedule exchanges, attendance, Egyptian leave, people operations (recruitment through offboarding, performance, training, benefits/compensation reviews, grievances, sites, workforce planning, equipment, cases, and schedule templates), external-person enrollment documents, executive HR analytics, payroll, payslips, reconciliation, workplace chat, an optional local AI assistant, notifications, and reports. The React interface talks to a Flask API. With `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` set, operational data for this build is stored in the Supabase project `sazvbqyolopuvhxhvaom`: Auth, the shared directory, team leaders, departments, schedules and marketplace swaps, attendance punches, leave, payroll (`payroll_periods` / `payroll_records`), allowances, lines of business, notifications, company settings, people-module / HR-suite records, enrollment/document checklists, corrections, door punches, Excel imports, AI conversation tables, and user / registration provisioning. SQLite at `backend/database/hr_system.db` remains for automated tests (`TESTING=1`), the session user row, optional local-only fallbacks when Supabase keys are missing, and historical reference. It is no longer the production write path for those modules.
 
 Staff sign in through Supabase Auth. An agent signs in with an HR ID. A team leader signs in with their full name. A new account receives a random temporary password, and the first sign-in stops until that person chooses a different password. The temporary password is not derived from the person's name. The browser never sees the internal Auth email. A local username can still sign in against SQLite when that identifier has no Supabase account. A known Supabase account with the wrong password stays rejected and does not fall through to the local password. The role comes from `user_roles`. Only HR ID `100045072` may hold the exclusive Super Admin role (enforced in Flask and by a Supabase trigger). Flask keeps a local user row for the session cookie and stores a random hash there. That hash is not the password the person typed, and sign-in does not copy the employee into SQLite.
 
@@ -10,11 +10,34 @@ Employees can submit a registration from the sign-in page. It stays pending and 
 
 This copy can be shown to an authorised VXI HR or HRIS team as a local evaluation of an Egypt operations companion that would sit beside Workday. VXI has not approved it, and Workday is not connected. The direction, the gaps, and the order of later work are in [Evaluation direction for VXI Egypt](#evaluation-direction-for-vxi-egypt). No VXI screen, site, client, probation date, or contract-renewal date was added for that review.
 
-## Recent changes (30 November – 9 December 2026)
+## Recent changes (30 November – 14 December 2026)
 
 ### Added
 
+- **HR management expansion (14 Dec 2026)** — forward-only migration `202612140001_hr_management_expansion.sql` (**applied**) deepens the People suite on existing modules (no duplicate screens):
+  - **Recruitment:** vacancy lifecycle (`draft` → `pending_approval` → `open` / `on_hold` / `closed`), richer candidate pipeline (`assessment`, offer fields, source/CV), `interview_evaluations`, `job_offers`, and **Hire & onboard** (`POST /api/hr/candidates/<id>/hire`).
+  - **Performance:** `performance_cycles`, self/manager ratings on appraisals, recognitions, PIPs, development recommendations; **Complete appraisal** workflow.
+  - **Training:** sessions, skills / employee skills, training needs, career development plans; course cost/mandatory/validity fields; **Complete enrollment**.
+  - **Compensation / benefits:** `compensation_reviews` plus richer benefit plan/enrollment contribution fields (does not replace the payroll engine).
+  - **Documents:** version history, approval status, renewal reminder days, access audits, private Storage bucket `employee-documents`; downloads go through **short-lived signed URLs** (`GET /api/hr/documents/<id>/download-url`) after Flask visibility checks (service-role never exposed to the browser).
+  - **Employment history:** append-only `employee_history` for hire/lifecycle/compensation events.
+  - **Headcount / expenses / templates:** headcount summary + roster sync, expense decision API, schedule-template preview.
+  - **Executive analytics:** `GET /api/hr/analytics/overview` and `/api/hr/analytics/executive` via `hr_analytics.py`; UI at **Executive HR Overview** (`/executive-hr`) and **HR Analytics** (`/hr-analytics`). Every metric is computed from live rows or explicitly marked **unavailable** (zero means verified empty, not missing data).
+  - Flask routes in `hr_suite.py`; UI actions in `HrModule.jsx` / `ExecutiveHrOverview.jsx`. Tests: `tests/test_hr_management_expansion.py`, `tests/test_hr_workflows.py`, `tests/test_employee_document_security.py`.
+
+- **Security hardening + coordinated release (14 Dec 2026)** — migration `202612140002_harden_rls_deny_clients.sql` (**applied**) adds deny-client RLS on older backend-only tables (`background_jobs`, leave/payroll locks, schedule swap tables). Shared `supabase_signed_url` helper for Storage. Release helper `deploy/build_release.sh` runs targeted pytest, builds `frontend/dist`, and prints the Gunicorn restart order. Status: `docs/HR_EXPANSION_VERIFICATION.md`. **Leaked-password protection (HIBP)** remains off: Supabase Pro-only, PayCare org is still on the free plan.
+
+- **PayCare AI assistant + admin (12 Dec 2026)** — in-app **AI Assistant** (`/ai-assistant`) for role-scoped HR Q&A (English/Arabic) with tool retrieval against live Supabase; Super Admin **AI Admin** (`/ai-admin`) for model/settings, feedback, corrections, and audit. Persistence in `ai_*` tables (deny-client RLS; Flask service-role). Optional local Ollama inference with deterministic fallbacks when no model is installed. Verification report: `docs/PAYCARE_AI_PRODUCTION_VERIFICATION_V1.md`.
+
+- **Workplace Chat** — direct messages and group conversations under **Workplace Chat** (`/chat` and related routes), with notification preference toggles for chat alerts.
+
 - **Help, policies, theme, contacts, and email delivery (9 Dec 2026)** — in-app **Help & policies** (`/help`) with FAQ, User policy, Security policy, and HR/IT phone + email from Settings. **Light / Dark / System** theme toggle in the top bar and on My profile. Notification preferences now include schedule alerts plus email toggles for payslips and weekly schedules. Payslip **Email** and Schedules **Email my week** queue through `email_outbox` and send when `SMTP_HOST` / `SMTP_FROM` are set. Migration `202612090001_help_theme_email_notification_prefs.sql` (**applied**). Notification mark-read now accepts UUID ids.
+
+- **Email outbox hardening + admin UI (9 Dec 2026)** — server-side SMTP with STARTTLS (587) or SSL (465), HTML + plain-text templates (payslip, weekly schedule, HR/IT notifications), background outbox worker, attempt counting, exponential backoff retries (max 5), failed-message tracking, delivery timestamps, and `dedupe_key` duplicate prevention. Messages are never marked `sent` until the SMTP server accepts them. **Email outbox** page (`/email-outbox`) for Super Admin (all kinds) and HR Admin (payslip / weekly_schedule / hr_notification only). APIs under `/api/email-outbox`. Migration `202612090002_email_outbox_retries_dedupe.sql` (**applied**). Notification preference flags now gate in-app notification creation by kind. Env: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TLS`, `SMTP_SSL`.
+
+- **SMTP acceptance + atomic claim (9 Dec 2026)** — live Gmail STARTTLS acceptance verified (outbox → `sent` with `sent_at`). Migration `202612090003_email_outbox_atomic_claim.sql` (**applied**) adds `hr_claim_email_outbox` (`FOR UPDATE SKIP LOCKED`). Outbox scheduling timestamps use UTC to avoid Cairo local-time skew. `SESSION_COOKIE_SECURE` is enabled when `APP_ENV` is `staging`/`production`. Verification script: `backend/scripts/verify_smtp_acceptance.py` (does not print secrets).
+
+- **Production deployment preparation (9 Dec 2026)** — staging/production refuse to start without `SECRET_KEY`, HTTPS `FRONTEND_ORIGIN`, Supabase URL/service-role, and consistent SMTP settings. `TRUST_PROXY` enables limited `ProxyFix` hops. Gunicorn defaults `EMAIL_WORKER=off`; dedicated process `python scripts/run_email_worker.py`. Ops health at `GET /api/health/ops` (admins). Nginx example in `deploy/nginx-hr.conf.example`. Backup runbook: `docs/BACKUP_AND_RECOVERY.md`. Attendance fingerprint updated to 184 with documented auto-absent justification; casual leave test is holiday-aware.
 
 - **Live Super Admin / HR Dashboard** — the organisation dashboard now reads live Supabase figures for attendance today, late, working now, absent, on leave, compensation due, overtime this month, payroll this month, pending leave, and payment sign-off counts. Metric cards and Attendance overview open a plain-language summary popup that says where to open the full page (Attendance, Leave, Payroll, Employees).
   - **Auto refresh:** `useRealtimeRefresh` listens to Supabase `dashboard_refresh_signals` (with quiet ~30s poll fallback). Background refresh never flashes a generic “Request failed” banner for Super Admin.
@@ -55,7 +78,8 @@ This copy can be shown to an authorised VXI HR or HRIS team as a local evaluatio
   | Leave | `remote_leave.py` | `leave_requests`, `leave_types` |
   | Departments | remote department writers | `departments` |
   | Payroll + allowances + LOBs | `remote_payroll.py`, `egypt_payroll.py`, `pilot_payroll.py` | `payroll_periods`, `payroll_records`, `allowance_types`, `lines_of_business` |
-  | People suite (recruitment…overtime) | `remote_hr_suite.py` | matching HR suite tables |
+  | People suite (recruitment…overtime + expansion tables) | `remote_hr_suite.py`, `hr_analytics.py`, `employee_documents.py` | matching HR suite tables, `employee_history`, Storage `employee-documents` |
+  | AI assistant | `app/services/ai/*` | `ai_conversations`, `ai_messages`, `ai_feedback`, `ai_corrections`, `ai_audit_events`, … |
   | Notifications | `remote_notifications.py` | `notifications`, `notification_preferences` |
   | Company settings | `remote_settings.py` | `company_settings` |
   | Users / Auth / registrations | `remote_users.py`, `supabase_auth.py` | Auth Admin API, `profiles`, `login_accounts`, `roles`, `user_roles`, `registration_requests` |
@@ -104,6 +128,10 @@ This copy can be shown to an authorised VXI HR or HRIS team as a local evaluatio
 - Concurrency is improved for leave decisions and payroll lifecycle races; large payroll batches still run in-request (no production worker soak). The **Dashboard** and **Payroll** screens use Realtime refresh signals / quiet polling; the notifications bell still polls about every 45s.
 - SQLite backups via `/api/backups` still copy the local file for recovery drills; they are **not** a substitute for Supabase project backups.
 - The service-role key must never be exposed to the browser or any `VITE_` variable.
+- **Leaked-password protection (Have I Been Pwned)** is still disabled on the live Auth project; it requires a Supabase Pro plan. Enable under Auth → password security after upgrade.
+- Coordinated **production** Gunicorn/nginx restart of the new frontend build + API is still an operator step on the live host (`deploy/build_release.sh` + `docs/DEPLOYMENT.md`). Local Vite + Flask against the same Supabase project is verified.
+- Executive analytics mark some compensation/turnover fields **unavailable** when remote columns or payroll overlaps are missing; they do not invent zeros for missing sources.
+- AI Assistant LLM answers need a local Ollama model installed; without one the app uses deterministic retrieval fallbacks (see `docs/PAYCARE_AI_PRODUCTION_VERIFICATION_V1.md`).
 
 ## What is already built
 
@@ -116,6 +144,7 @@ This copy can be shown to an authorised VXI HR or HRIS team as a local evaluatio
 - In-app notifications in the top bar and on **Notifications**. The bell shows an unread count and a dropdown. Notices cover pending leave for approvers, leave decisions for the employee, attendance correction pending and result, schedule-exchange forward / peer / confirmation / marketplace messages, and document-expiry reminders for administrators (documents due within 30 days). Marking a notice as read updates the inbox. When Supabase is configured, notices are stored in the Supabase `notifications` table.
 - A shared employee directory and team-leader list read from Supabase. People who exist only in the local SQLite file are not added to that directory and do not appear on these screens.
 - A live organisation dashboard for Super Admin / HR Admin: attendance, leave, payroll, payment sign-off, 7-day attendance overview, and recent activity from Supabase, with clickable summary popups and quiet live refresh. The personal dashboard is used for a team leader and an employee. A team leader who has no employee row in Supabase sees an unlinked personal page and still opens Manager for their team.
+- **Executive HR Overview** and **HR Analytics** for Super Admin / HR Admin: workforce, recruitment, attendance/leave, and risk metrics from live Supabase rows, with unavailable metrics called out explicitly (`/executive-hr`, `/hr-analytics`).
 - Departments, with a manager, member counts, and assignment.
 - Team leaders, kept separate from departments. Every employee must have an active team leader, and every change stores a reason and a history. A review API lists unassigned employees and departments whose names collide with team-leader names; that review has no screen yet.
 - Employees, with generated IDs (new remote creates use `HR-######` HRIDs), optional unique BP ID, optional Supabase directory employee id, photos, search, filters, CSV export, and Excel import. An identity-link table maps a local employee to a BP ID and an optional directory UUID. Employee updates can use optimistic `row_version` concurrency when the remote guard path is engaged.
@@ -128,8 +157,9 @@ This copy can be shown to an authorised VXI HR or HRIS team as a local evaluatio
 - Leave under this project's reading of Egyptian Labour Law No. 14 of 2025: annual entitlement, balances, casual leave, sick leave, maternity, childbirth emergency leave, examination leave, Hajj or Jerusalem leave, public holidays, unpaid leave, and company half-day and hourly permissions. Leave lists and submissions use Supabase `leave_requests` / `leave_types` when remote. A medical certificate can be stored through the API. The Leave page does not yet upload it.
 - A month and week leave calendar. The Leave page can submit a request, approve it, reject it, and let the employee cancel a pending one. Multi-step approval, balance adjustments, Article 125 settlements, delegations, medical-file upload, and holiday-work records are API actions and do not yet have their own controls. Statutory balances are not deleted automatically.
 - A profile photo on My profile, in the top bar while the person is signed in, and beside that person's name on activity, leave, letters, expenses, and other records.
-- Recruitment, onboarding, offboarding, performance, training, documents, benefits, expenses, self-service letters, a manager desk, disciplinary cases, **grievances**, lifecycle changes (including probation / confirmation / contract end), **work sites**, **workforce / headcount plans**, **equipment issues**, **service cases**, and **schedule templates**.
-- **Documents** hub for the personnel-document register plus **external person enrollment**: checklist, upload, verify/reject, ready-for-enrollment, approve, and complete enrollment into the employee directory (see Step 15 and `docs/EXTERNAL_PERSON_ENROLLMENT.md`).
+- Recruitment (vacancy approval, candidate pipeline, interviews/evaluations, offers, hire-and-onboard), onboarding, offboarding, performance cycles/appraisals/PIPs/recognitions, training sessions/skills/career plans, documents with versioning and audited signed downloads, benefits and compensation reviews, expenses with decision workflow, self-service letters, a manager desk, disciplinary cases, **grievances**, lifecycle changes (including probation / confirmation / contract end), **work sites**, **workforce / headcount plans** (with roster sync), **equipment issues**, **service cases**, and **schedule templates**.
+- **Documents** hub for the personnel-document register plus **external person enrollment**: checklist, upload, verify/reject, ready-for-enrollment, approve, and complete enrollment into the employee directory (see Step 15 and `docs/EXTERNAL_PERSON_ENROLLMENT.md`). Private employee files download through Flask-issued short-lived Storage signed URLs, not public bucket URLs.
+- **Workplace Chat** for direct and group messaging, and an optional **AI Assistant** (with Super Admin **AI Admin**) that answers role-scoped HR questions against live directory data.
 - Monthly payroll using Egyptian social insurance, the martyr contribution, and salary tax, stored in Supabase `payroll_periods` / `payroll_records` when remote. OT uses Art. 1 reference wage and Art. 121 day/night premiums; rest-day and holiday lines create compensatory leave credits where required; SI exclusions are capped at 30%. Nothing is sent to a bank while the finance pilot is on. Each row moves Draft, Submitted, Approved, then needs a separate accountant approval before Lock and Mark paid. Lock/pay are limited to the designated pilot period (**2027-03**) while `payroll_pilot_mode` is on. A Super Admin may approve a draft (or a batch they prepared) alone; an HR Admin still cannot approve a row they submitted. Approved, locked, and paid rows cannot be edited or deleted. Marking a row paid is a separate action and does not create a bank file. A row can be reopened with a reason; reopening clears accountant approval. Creating many employee payrolls for the same month at once is supported (one row per employee per month; duplicates return 409).
 - Lines of business. A Super Admin adds, renames, and removes them. Each line stores a KPI percentage from 0 to 100 and the money paid when that score is 100%. A lower score pays a smaller share of that amount. An administrator can attach one line of business to an employee and to a payroll row.
 - Itemized payroll. Each increase and each deduction is stored with its own reason. Absence, unpaid leave, half days, lateness, and early leave reduce the wage before insurance and tax. A penalty cannot exceed five days of basic wage in the month. The form can turn off old-age insurance, the end-of-service reward, sickness insurance, the martyr contribution, or salary tax for that row.
@@ -154,10 +184,12 @@ This copy can be shown to an authorised VXI HR or HRIS team as a local evaluatio
 | Styling | Bootstrap 5 and custom CSS |
 | API | Python Flask |
 | Database | Supabase (Auth + operational PostgreSQL tables) when configured. SQLite through SQLAlchemy for pytest (`TESTING=1`), session user rows, and fallback when Supabase keys are missing |
+| Object storage | Supabase Storage private buckets (`employee-photos`, `employee-documents`, `external-person-documents`, …) with Flask-issued signed URLs |
+| Optional AI | Local Ollama + Flask AI routes; deterministic retrieval fallbacks when no model is installed |
 | Passwords | Werkzeug hashes for local session rows; Supabase Auth for provisioned accounts |
 | Spreadsheets | openpyxl |
 
-The upload folder and session secret stay on this computer. Supabase holds Auth accounts, `login_accounts`, `profiles`, `roles`, `user_roles`, `employees`, `team_leaders`, `departments`, `weekly_schedules`, `schedule_swap_requests`, `attendance_records`, `leave_requests`, `leave_types`, `payroll_periods`, `payroll_records`, notifications, company settings, and the other operational tables from the cutover migrations. Flask calls Supabase with `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` from `backend/.env`. Those keys stay on the server. They are never placed in a `VITE_` variable, and the service-role key is never sent to the browser. A request that sends only the anon key is rejected. `DATABASE_URL` is reserved in `.env.example` and is not the connection the API uses. SQLAlchemy still opens the local SQLite file for tests and residual local helpers. The app does not use Firebase or a payment gateway.
+The upload folder and session secret stay on this computer. Supabase holds Auth accounts, `login_accounts`, `profiles`, `roles`, `user_roles`, `employees`, `team_leaders`, `departments`, `weekly_schedules`, `schedule_swap_requests`, `attendance_records`, `leave_requests`, `leave_types`, `payroll_periods`, `payroll_records`, HR-suite / expansion tables, `ai_*` tables, notifications, company settings, and the other operational tables from the cutover migrations. Flask calls Supabase with `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` from `backend/.env`. Those keys stay on the server. They are never placed in a `VITE_` variable, and the service-role key is never sent to the browser. A request that sends only the anon key is rejected. `DATABASE_URL` is reserved in `.env.example` and is not the connection the API uses. SQLAlchemy still opens the local SQLite file for tests and residual local helpers. The app does not use Firebase or a payment gateway.
 
 ## Supabase (project, Auth, and cutover)
 
@@ -256,6 +288,59 @@ The first time the API starts, it creates:
 
 You can copy `backend/.env.example` to `backend/.env` if you want to set `SECRET_KEY`, `FLASK_DEBUG`, `PORT`, the first admin values, or the Supabase keys. Leave the password fields and the Supabase keys empty in any file you might share. Operational mode needs `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in that file. Without them, a local username can still sign in and screens fall back to SQLite where implemented; **Schedules** reports that Supabase is not configured.
 
+### SMTP email delivery
+
+Payslip email, weekly schedule email, and queued HR/IT notices use the Supabase `email_outbox` table. Flask sends mail only from the server. Set these in `backend/.env` (never in `VITE_*`):
+
+```env
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASSWORD=
+SMTP_FROM=
+SMTP_TLS=1
+SMTP_SSL=0
+```
+
+- Port **587** uses STARTTLS when `SMTP_TLS=1` (default).
+- Port **465** (or `SMTP_SSL=1`) uses implicit TLS.
+- If `SMTP_HOST` or `SMTP_FROM` is missing, messages stay `pending` in the outbox. The Email outbox UI explains that SMTP is not configured.
+- A background worker retries temporary failures with backoff (max 5 attempts). Status becomes `sent` only after the SMTP server accepts the message.
+- Admins monitor delivery at **Email outbox** (`/email-outbox`). Super Admin sees all kinds; HR Admin sees payslip, weekly schedule, and HR notification kinds only.
+- Migrations: `202612090002_email_outbox_retries_dedupe.sql`, `202612090003_email_outbox_atomic_claim.sql`.
+- Acceptance script (no secret printing): `python scripts/verify_smtp_acceptance.py`
+
+### Production deployment (summary)
+
+Prerequisites: HTTPS reverse proxy, Supabase keys, production `SECRET_KEY`, SMTP (optional but must be complete if set).
+
+Preferred one-shot packaging from the repo root:
+
+```bash
+./deploy/build_release.sh
+```
+
+That installs backend deps, runs the HR expansion / document-security pytest subset, and builds `frontend/dist`. Then restart in order: stop email worker → stop Gunicorn → start email worker → start Gunicorn serving `frontend/dist` via nginx.
+
+```bash
+# API (no in-process email poller)
+cd backend
+source .venv/bin/activate
+pip install -r requirements.txt
+APP_ENV=production FLASK_DEBUG=0 EMAIL_WORKER=off TRUST_PROXY=1 \
+  gunicorn --bind 127.0.0.1:5001 --workers 1 --threads 4 --timeout 60 wsgi:app
+
+# Dedicated email worker (separate terminal/systemd unit)
+APP_ENV=production FLASK_DEBUG=0 python scripts/run_email_worker.py
+```
+
+- Nginx example: `deploy/nginx-hr.conf.example` (HTTP→HTTPS, security headers, `/api/` proxy; site root → `frontend/dist`).
+- Backups: `docs/BACKUP_AND_RECOVERY.md`.
+- Monitoring: `GET /api/health`, admin `GET /api/health/ops`.
+- Rollback: stop worker + Gunicorn, restore previous release tag, restart worker then API.
+- HR expansion verification checklist: `docs/HR_EXPANSION_VERIFICATION.md`.
+- Full detail: `docs/DEPLOYMENT.md`.
+
 ## Step 2. Create the Super Admin
 
 **Production / Supabase mode.** The exclusive Super Admin is HR ID **`100045072`**. That account must exist in Supabase Auth with `super_admin` in `user_roles`. Flask and the database trigger refuse any other Super Admin. Sign in with that HR ID and the temporary password issued for the account, then change the password on first login. Do not invent a second Super Admin from **Users**.
@@ -311,7 +396,7 @@ Terminal 1, from `backend`, with the virtual environment active:
 python run.py
 ```
 
-The API listens on http://127.0.0.1:5001. Port 5000 is avoided because macOS often reserves it for AirPlay.
+By default `run.py` listens on http://127.0.0.1:5001 (`PORT` overrides). This release’s Vite config proxies `/api` to http://127.0.0.1:5002 unless `VITE_API_PROXY` is set — start Flask on the same port the proxy expects (for example `PORT=5002 python run.py`). Port 5000 is avoided because macOS often reserves it for AirPlay.
 
 Terminal 2, from `frontend`:
 
@@ -319,7 +404,7 @@ Terminal 2, from `frontend`:
 npm run dev
 ```
 
-Open http://127.0.0.1:5173. Vite proxies `/api` to Flask, so the session cookie stays on the same address. Keep both terminals open while you use the system.
+Open the URL Vite prints (commonly http://127.0.0.1:5173 or `:5174`). Vite proxies `/api` to Flask, so the session cookie stays on the same address. Keep both terminals open while you use the system.
 
 ## Step 5. Sign in
 
@@ -327,7 +412,7 @@ Open http://127.0.0.1:5173. Vite proxies `/api` to Flask, so the session cookie 
 2. Enter the Super Admin username and password from Step 2.
 3. Click **Sign in**.
 
-You land on the dashboard. A Super Admin sidebar shows Dashboard, then **Payroll** and **Lines of business**. After those it shows Employees, Departments, Team Leaders, Attendance, Schedules, Leave, and Leave calendar. Under **People** it shows Recruitment, Onboarding, Offboarding, Performance, Training, Documents, Benefits, Expenses, Self-service, Manager, Disciplinary, and Lifecycle. Under **Administration** it shows Allowances, Reconciliation, Discrepancy center, Reports, Users, Applications, and Settings. An employee or a team leader sees the same payroll link labeled **Payslip**. The top bar has employee search, a notification bell with an unread badge and dropdown, the signed-in person's profile photo when one is saved, and the account menu, which contains **My profile** and **Sign out**. The password field has an eye button labeled **Show password** and **Hide password**.
+You land on the dashboard. A Super Admin sidebar shows Dashboard, then **Payroll** and **Lines of business**. After those it shows Employees, Departments, Team Leaders, Attendance, Schedules, Company Workforce Calendar, Leave, and Leave calendar. Under **People** it shows Executive HR Overview, HR Analytics, Recruitment, Onboarding, Offboarding, Performance, Training, Documents, Benefits, Expenses, Self-service, Manager, Disciplinary, Grievances, Lifecycle, Sites, Workforce planning, Equipment, Schedule templates, and Cases. Under **Support** it shows Workplace Chat, AI Assistant, and Help & policies. Under **Administration** it shows Email outbox, AI Admin, Excel Import Center, Allowances, Reconciliation, Discrepancy center, Reports, Users, Applications, and Settings. An employee or a team leader sees the same payroll link labeled **Payslip**. The top bar has employee search, a notification bell with an unread badge and dropdown, the signed-in person's profile photo when one is saved, theme control, and the account menu, which contains **My profile** and **Sign out**. The password field has an eye button labeled **Show password** and **Hide password**.
 
 An agent can also sign in on the same form:
 
@@ -755,19 +840,19 @@ These pages sit under **People** in the sidebar. Each list has **Add**, **Edit**
 
 ### Recruitment, onboarding, and offboarding
 
-**Recruitment** holds vacancies, candidates, and interviews. A vacancy has a title, department, number of openings, Open or Closed, and a description. A candidate belongs to a vacancy and moves through Applied, Screening, Interview, Offer, Hired, or Rejected. An interview has a date and time, an interviewer, and an outcome of Scheduled, Completed, No show, Passed, or Failed.
+**Recruitment** holds vacancies, candidates, interviews, interview evaluations, and job offers. A vacancy carries department/requisition fields and a lifecycle of Draft, Pending approval, Open, On hold, or Closed (`openings` may be zero when closed). A candidate belongs to a vacancy and moves through Draft / Pending approval / Applied / Screening / Interview / Assessment / Offer / Hired / Rejected, with optional source, CV reference, and offer fields. An interview can store type, score, and recommendation; evaluations capture per-evaluator criteria. **Hire & onboard** creates the employee/onboarding path from a hired candidate (`POST /api/hr/candidates/<id>/hire`).
 
-**Onboarding** starts an induction case for an employee, with a start date and In progress or Completed. Tasks belong to a case and can be marked done.
+**Onboarding** starts an induction case for an employee, with a start date and In progress or Completed. Tasks belong to a case and can be marked done. Completing a course enrollment is available as a workflow action where configured.
 
 **Offboarding** opens a resignation or termination. It stores the last day, Open, Clearance, or Closed, clearance notes, and whether assets were returned.
 
 ### Performance, training, documents, enrollment, and benefits
 
-**Performance** stores appraisals with a period, a rating from 1 to 5, Draft or Completed, and a summary. Objectives store a title, a target, a progress percentage, and Open, Met, or Missed.
+**Performance** uses performance cycles plus appraisals (self and manager ratings, confidential flag, complete workflow), objectives with KPI weight/due date, recognitions, performance improvement plans, and development recommendations.
 
-**Training** stores courses with a provider and hours, then enrollments of Enrolled, Completed, or Cancelled.
+**Training** stores courses (category, mandatory flag, cost, validity), scheduled **training sessions**, enrollments (session, attendance, assessment score), a skills catalogue with employee proficiency, training needs, and career development plans.
 
-**Documents** is the personnel-document register plus the **external person enrollment** hub (not the medical-certificate store). The register holds Contract, ID, Certificate, or Other, a title, an optional reference, and an optional expiry date. Enrollment flow:
+**Documents** is the personnel-document register plus the **external person enrollment** hub (not the medical-certificate store). The register holds Contract, ID, Certificate, or Other, a title, an optional reference, optional expiry / renewal reminder days, approval status, and version history. Downloads for private Storage objects use `GET /api/hr/documents/<id>/download-url` (role-gated signed URL + access audit). Enrollment flow:
 
 1. Register an external person (separate from `employees`).
 2. Generate a checklist from active `enrollment_document_requirements`.
@@ -779,11 +864,11 @@ These pages sit under **People** in the sidebar. Each list has **Add**, **Edit**
 
 Configure requirements under **Documents → Document requirements** or `/api/enrollment/requirements`. Full detail: `docs/EXTERNAL_PERSON_ENROLLMENT.md`.
 
-**Benefits** stores plans, Medical or Other, and enrollments with a start date of Active or Ended.
+**Benefits** stores plans (eligibility and contribution fields), enrollments with optional end date and costs, and **compensation reviews** (proposed salary, review type, approval status) that do not by themselves rewrite payroll rows.
 
 ### Expenses, letters, cases, and the manager desk
 
-**Expenses** is open to every role. An employee submits the date, category, amount, and description for their own claim. The status starts as Submitted. An administrator sees every claim, chooses the employee, and can set Approved, Rejected, or Paid. An employee can edit only their own open claim. Only an administrator can delete a claim.
+**Expenses** is open to every role. An employee submits the date, category, amount, and description for their own claim. The status starts as Submitted. An administrator sees every claim, chooses the employee, and decides Approved, Rejected, or Paid through the expense decision API / Manager desk. An employee can edit only their own open claim. Only an administrator can delete a claim.
 
 **Cases** lets an employee or team leader open an HR / payroll / attendance / IT / facilities request with priority. Administrators move status through Open, In progress, Resolved, or Closed and can record a resolution.
 
@@ -803,7 +888,7 @@ Configure requirements under **Documents → Document requirements** or `/api/en
 
 **Sites** stores multi-site work locations (name, code, city, address, Active or Inactive) used for planning.
 
-**Workforce planning** stores headcount plans by optional site, department name, period, target vs allocated headcount, and Draft / Approved / Closed.
+**Workforce planning** stores headcount plans by optional site, department name, period, target vs allocated headcount, and Draft / Approved / Closed. Administrators can open a headcount summary and **Sync from roster** to refresh allocated counts from the active weekly roster.
 
 **Equipment** tracks uniform, laptop, headset, badge, or other issues: quantity, issued / returned dates, condition, and Issued / Returned / Written off.
 
@@ -936,7 +1021,7 @@ Locking payroll does not require a reconciliation report unless the setting `pay
 
 The rates are the project's reading of Law 148 of 2019 and Law 7 of 2024. The calculation does not certify legal compliance. Reconciliation does not certify that a Workday file or this calculation is the legally correct payroll.
 
-## Step 17. Read the dashboard
+## Step 17. Read the dashboard and executive HR analytics
 
 Sign in as an administrator and open **Dashboard**. The cards read the database:
 
@@ -963,6 +1048,8 @@ Below the cards:
 
 An employee or team leader dashboard is personal. It shows that person's name, today's status, pending requests, approved leave days, the next leave date, and their own recent activity. When the account has no linked employee, the page asks a Super Admin to link it. **Attendance** and **Request leave** are the two actions on that dashboard.
 
+For senior HR metrics, open **Executive HR Overview** or **HR Analytics** (Super Admin / HR Admin). Those pages call `/api/hr/analytics/executive` and show workforce, hiring, attendance/leave, and exception cards. A metric labelled unavailable means the remote source fields are missing or out of scope — it is not the same as a verified zero.
+
 ## Step 18. Export reports
 
 Open **Reports**. Choose a tab:
@@ -980,7 +1067,7 @@ The same export buttons also exist on Employees, Departments, Attendance, Leave,
 
 ## Evaluation direction for VXI Egypt
 
-Reviewed on 26 November 2026 and updated after the 30 November 2026 Supabase operational cutover, the 2 December 2026 payroll readiness / finance-pilot authorization, and the 4–6 December 2026 schedule-exchange marketplace, enrollment documents, and multi-admin concurrency work. This section is the architecture review, the gap list, and the roadmap. It does not add a module. It is a proposal for a controlled pilot with an authorised VXI HR or HRIS team. It is not a VXI product, not a Workday connection, and not an approval.
+Reviewed on 26 November 2026 and updated after the 30 November 2026 Supabase operational cutover, the 2 December 2026 payroll readiness / finance-pilot authorization, the 4–6 December 2026 schedule-exchange marketplace, enrollment documents, and multi-admin concurrency work, the 9 December 2026 email/theme/help delivery, the 12 December 2026 PayCare AI verification, and the 14 December 2026 HR management expansion / document security / executive analytics work. This section is the architecture review, the gap list, and the roadmap. It does not add a module. It is a proposal for a controlled pilot with an authorised VXI HR or HRIS team. It is not a VXI product, not a Workday connection, and not an approval.
 
 Workday stays the system VXI already runs. This application keeps operational work that HR does beside it. Nothing in this section is switched on against a VXI tenant. Demo people, when they are added later, must be fictional. Do not load real VXI employee records.
 
@@ -1022,7 +1109,11 @@ No tenant URL, client secret, or permission set is included, and none should be 
 | Payroll controls | Draft through Paid with accountant approval; Super Admin may complete approve alone; Art. 1 / Art. 121 OT, compensatory leave gates, finance pilot (2027-03), bank transfer blocked |
 | Schedule exchanges | Named-agent day/off/week swaps with TL forward + peer agree, TL/admin apply-now, and open marketplace (department-scoped auto-match + TL approve + 4-hour expiry) |
 | Enrollment documents | External-person checklist, Storage uploads, verify/reject, ready → approve → complete into employees |
+| HR lifecycle expansion | Vacancy/candidate/offer workflows, hire-and-onboard, performance cycles/PIPs, training sessions/skills, compensation reviews, employment history |
+| Secure document downloads | Role-gated short-lived signed URLs + access audits for private `employee-documents` |
+| Executive analytics | Live workforce / hiring / leave metrics with explicit unavailable markers (`/executive-hr`, `/hr-analytics`) |
 | Concurrency guards | Leave decide / payroll transition / accountant approve RPCs; duplicate payroll → 409; employee `row_version` |
+| AI assistant (optional) | Role-scoped Q&A with live retrieval; Super Admin AI Admin; Ollama optional |
 | Workday left off | A sync attempt writes a failure log and calls no address |
 
 ### What is only partly there
@@ -1030,7 +1121,7 @@ No tenant URL, client secret, or permission set is included, and none should be 
 | Area | What exists | What the pilot still needs |
 | --- | --- | --- |
 | Leave operations | Balances, holidays, calendar, cancel, and HR approval. Half-day and hourly flags are company settings | Day counts are a project reading of the law. They need an HR-editable policy that is labelled as not approved by VXI. Several leave actions are API-only, listed in Step 14 |
-| People registers | Onboarding, offboarding, training, benefits, documents, letters, discipline, grievances, sites, workforce plans, equipment, cases, schedule templates, and lifecycle lists (including probation / contract types) | Lists still do not auto-confirm probation, renew a contract, or issue a letter file; client/program filters remain thin |
+| People registers | Onboarding, offboarding, training (sessions/skills), benefits + compensation reviews, documents (versions + signed download), letters, discipline, grievances, sites, workforce plans with roster sync, equipment, cases, schedule templates, and lifecycle lists (including probation / contract types) | Lists still do not auto-confirm probation, renew a contract, or issue a letter file; client/program filters remain thin |
 | Organisation | Department plus a team leader, plus a **Sites** register and headcount plans. A manager match is the username equal to that leader's name | Client/program on the employee, and deeper site filters on dashboards/reports |
 | Documents and letters | Personnel register plus enrollment uploads to private Storage. Letters store Requested, Issued, or Declined. No email is sent | Broader employee personnel-file UX parity with medical certificates, and a draft letter that can be marked issued with a downloadable file |
 | Social insurance | Payroll estimates the 11% employee share, split into 9%, 1%, and 1%, and the 18.75% employer share. A row can turn a share, the martyr contribution, or salary tax off. Reconciliation can show where a file disagrees | An insurance number and status on the employee. This app does not file with an authority |
@@ -1045,8 +1136,8 @@ No tenant URL, client secret, or permission set is included, and none should be 
 
 - Probation / contract **reminder dashboards** and one-click confirmation that updates the employee record (lifecycle list types exist; automated alerts and form sync do not).
 - A live Workday read of worker, organisation, job, manager, and status. The current sync log is a failure row only. File import on **Reconciliation** compares a spreadsheet. It is not that API.
-- Attrition, leave-utilisation, and renewal reports. Reports today are employees, attendance, leave requests, payroll, departments, team leaders, and headcount plans.
-- Arabic. The interface is English. Attendance Excel import already accepts Arabic marks such as حاضر and غياب.
+- Deeper attrition / renewal drill-downs and export packs. **Executive HR Overview** / **HR Analytics** now cover live workforce and hiring metrics (with unavailable markers); classic **Reports** remain employees, attendance, leave requests, payroll, departments, team leaders, and headcount plans.
+- Full Arabic UI localisation. Attendance Excel import already accepts Arabic marks such as حاضر and غياب; the AI Assistant and page-translate path can answer or translate in Arabic when configured.
 - VXI branding. The sidebar mark is "HR" and the theme is navy, white, and cyan. Branding waits until VXI allows it.
 - A fictional VXI Egypt dataset. The shared directory is the Supabase roster already stored for this project. The local SQLite file also has rows that are not in that roster.
 - Production Supabase Realtime UI and a dedicated background worker for large payroll batches (job tables exist; operator UX is incomplete).
@@ -1059,7 +1150,7 @@ The stack stays React, Flask, session sign-in, and Supabase until a written cuto
 
 1. **Policy and organisation.** Put leave day-counts, carry-forward, and half-day rules in an HR-editable policy with a visible label that VXI has not approved them. Wire client/program and probation/contract end onto the employee card and alert list (sites and lifecycle types already exist as registers). Do not email a real workforce.
 2. **Workflows HR can click through.** Turn lifecycle probation/confirmation/contract rows into actions that update the employee, deepen the grievance and enrollment UIs, and put remaining API-only leave actions onto the Leave page. Tie overtime requests to Attendance and Payroll.
-3. **Four dashboards.** HR administrator, HR manager, team leader, and employee. Headcount, absence, attrition from inactive or offboarding dates, leave use, attendance trend, and upcoming probation and contract dates. Filters: site, department, team, and client.
+3. **Four dashboards.** HR administrator, HR manager, team leader, and employee. Extend the new executive analytics with site/department/team/client filters, probation and contract-date alerts, and team-leader / employee personal views that match the admin cards.
 4. **Workday sandbox design, still off.** A worker id on the employee, an idempotent read, the sync log, retry, and a list of local rows with no worker id. Production sync stays disabled. Supabase login and the roster stay until a cutover is written down.
 
 The shared directory, roster, and operational writes are shared across computers that run this API against the same Supabase project. Local SQLite is for tests and fallback only.
@@ -1082,8 +1173,11 @@ The shared directory, roster, and operational writes are shared across computers
 | Supabase Auth, roles, employees, team leaders, schedules, attendance, leave, payroll | Project `sazvbqyolopuvhxhvaom`, called only from Flask with the service role |
 | Lines of business and payroll | Supabase `lines_of_business`, `payroll_periods`, `payroll_records` when remote. UUID IDs on API routes |
 | Exclusive Super Admin | HR ID `100045072` only — Flask guards + `supabase/migrations/202611300002_exclusive_super_admin.sql` |
-| Cutover / swap / enrollment / concurrency migrations | `supabase/migrations/202611300001_operational_cutover_align.sql`, `202611300002_exclusive_super_admin.sql`, `202612040001_schedule_swap_requests.sql`, `202612040002_schedule_swap_scope.sql`, `202612060001_schedule_marketplace.sql`, `202612060002_schedule_marketplace_department_scope.sql`, `202612060003_external_person_enrollment_documents.sql`, `202612060004_employee_hrid_format.sql`, `202612060005_concurrency_guards.sql`, `202612060006_concurrency_locks_jobs_version.sql`, `202612060007_external_person_delete_guard.sql` |
-| Cutover docs | `docs/SUPABASE_OPERATIONAL_CUTOVER.md`, `docs/SUPABASE_CUTOVER_STATUS.md` |
+| Cutover / swap / enrollment / concurrency / HR expansion migrations | `supabase/migrations/202611300001_operational_cutover_align.sql`, `202611300002_exclusive_super_admin.sql`, `202612040001_schedule_swap_requests.sql`, `202612040002_schedule_swap_scope.sql`, `202612060001_schedule_marketplace.sql`, `202612060002_schedule_marketplace_department_scope.sql`, `202612060003_external_person_enrollment_documents.sql`, `202612060004_employee_hrid_format.sql`, `202612060005_concurrency_guards.sql`, `202612060006_concurrency_locks_jobs_version.sql`, `202612060007_external_person_delete_guard.sql`, `202612140001_hr_management_expansion.sql`, `202612140002_harden_rls_deny_clients.sql` (plus applied AI / help / dashboard migrations under `supabase/migrations/`) |
+| Cutover docs | `docs/SUPABASE_OPERATIONAL_CUTOVER.md`, `docs/SUPABASE_CUTOVER_STATUS.md`, `docs/HR_EXPANSION_VERIFICATION.md` |
+| Employee document downloads | Private Storage `employee-documents`; Flask `GET /api/hr/documents/<id>/download-url` (signed URL + audit) |
+| Executive HR analytics | `backend/app/services/hr_analytics.py`; UI `/executive-hr`, `/hr-analytics` |
+| AI assistant | `docs/PAYCARE_AI_PRODUCTION_VERIFICATION_V1.md`; UI `/ai-assistant`, `/ai-admin` |
 | Payroll docs | `docs/PAYROLL_CALCULATION.md`, `docs/PAYROLL_AUDIT_REPORT_2026-12-02.md` |
 | Schedule exchanges | Supabase `schedule_swap_requests` + `schedule_swap_matches`; Flask `schedule_swaps.py` / `schedule_marketplace.py`; UI on **Schedules**; `docs/SCHEDULE_MARKETPLACE.md` |
 | Enrollment documents | Supabase external-person / checklist tables + Storage `external-person-documents`; Flask `enrollment_documents.py`; UI **Documents**; `docs/EXTERNAL_PERSON_ENROLLMENT.md` |
@@ -1094,7 +1188,7 @@ Tables are created on first launch. Later launches add any missing columns and, 
 
 Sessions last 8 hours of inactivity. The cookie is HTTP-only. Creating, changing, and deleting records require the CSRF token issued for that session. Failed sign-ins are limited to 8 attempts in 15 minutes for the same address and username. Unknown users and inactive users get the same invalid-credentials message. Unexpected errors are logged on the server and returned as a short message, without a stack trace.
 
-Sensitive actions are written to the activity log: sign-in, employee changes, department changes, team-leader changes, schedules, schedule swaps, attendance, corrections, door imports, leave decisions, balance adjustments, settlements, holiday changes, people records, payroll status changes including accountant approval and reopen, reconciliation imports, exception approvals, backups, user changes, and settings. Payroll and reconciliation log lines do not include salary amounts. When the account is linked to an employee, that person's profile photo is shown beside the username.
+Sensitive actions are written to the activity log: sign-in, employee changes, department changes, team-leader changes, schedules, schedule swaps, attendance, corrections, door imports, leave decisions, balance adjustments, settlements, holiday changes, people records, document download/access audits, payroll status changes including accountant approval and reopen, reconciliation imports, exception approvals, backups, user changes, and settings. Payroll and reconciliation log lines do not include salary amounts. When the account is linked to an employee, that person's profile photo is shown beside the username.
 
 ## Run the tests
 
@@ -1110,6 +1204,8 @@ On 30 November 2026, `pytest -q` in `backend` reported 81 passed after the opera
 
 On 5–6 December 2026, the focused payroll gate reported **28 passed** across `test_payroll_rules.py`, `test_payroll_lines.py`, `test_payroll_phase1.py`, `test_payroll_finance_pilot.py`, `test_payroll_production_readiness.py`, `test_egypt_statutory_pay.py`, and the payroll case in `test_phase2_controls.py`, plus **5 passed** in `test_reconciliation.py`. A local concurrency stress (20 parallel creates for different employees in one month, duplicate creates → 409, parallel submit/approve) also passed under `TESTING=1`. On 6 December 2026, `tests/test_concurrency_guards.py` reported **6 passed** (contested leave decide, stale payroll transition, duplicate insert races). Enrollment coverage lives in `tests/test_enrollment_documents.py`; marketplace coverage in `tests/test_schedule_marketplace.py` and `tests/test_schedule_swaps_named.py`. Prefer Python 3.12 for pytest if the machine’s Homebrew Python 3.13 `pyexpat` is broken.
 
+On 14 December 2026, the HR expansion gate reported passes for `tests/test_hr_workflows.py`, `tests/test_hr_management_expansion.py`, and `tests/test_employee_document_security.py` (signed download authz / local Storage availability). AI-focused suites live under `tests/test_ai_*.py`; production AI harness notes are in `docs/PAYCARE_AI_PRODUCTION_VERIFICATION_V1.md`.
+
 `tests/test_payroll_lines.py` stores each increase and deduction with its reason, reduces insurance when a day is unpaid, refuses a penalty above five days in the month, and pays a KPI amount in full at 100% and a smaller share when the score is lower. `tests/test_egypt_statutory_pay.py` and `tests/test_payroll_production_readiness.py` cover Art. 121 OT premiums, Art. 1 wage basis, night split, rest-day compensatory credits and lock gates, SI 30% exclusion, and preview↔store reconciliation. `tests/test_payroll_finance_pilot.py` covers pilot period lock, bank-transfer refusal, accountant review snapshot, and freeze after approve. `tests/test_egyptian_leave.py` covers an annual request before six months: the employee response hides the six-month sentence, the request is assigned to a Super Admin, approval without a reason is refused, and approval with a reason succeeds. `tests/test_phase4_notifications.py` covers the notification inbox. `tests/test_phase2_controls.py` covers identity links and payroll separation / reopen.
 
 ## Build the interface
@@ -1121,21 +1217,21 @@ cd frontend
 npm run build
 ```
 
-The files are written to `frontend/dist`.
+The files are written to `frontend/dist`. For a coordinated backend-test + frontend build before production restart, use `./deploy/build_release.sh` from the repo root.
 
 ## Project layout
 
 ```text
 backend/
   app/
-    models/          users, employees, identity links, departments, team leaders, lines of business, schedules, attendance, corrections, door punches, leave, holidays, payroll, payroll lines, allowances, reconciliation, notifications, people records (sites, headcount, equipment, cases, grievances, templates, overtime), activity
-    routes/          one blueprint per module, all under /api. Includes payroll, schedules/swaps/marketplace, enrollment documents, lines of business, payslip lookup, allowances, reconciliation, notifications, jobs, backups, and attendance door routes
-    services/        business rules plus remote_* writers (payroll, leave, attendance, HR suite, notifications, settings, users, corrections, door, excel), egypt_payroll, pilot_payroll, supabase_schedules (roster list/edit/import + add/remove members), schedule_swaps, schedule_marketplace, enrollment_documents, payroll_locks, background_jobs, supabase_repo, Auth, backups, reconciliation
+    models/          users, employees, identity links, departments, team leaders, lines of business, schedules, attendance, corrections, door punches, leave, holidays, payroll, payroll lines, allowances, reconciliation, notifications, people / HR-suite records (recruitment, performance, training, documents, benefits, compensation, sites, headcount, equipment, cases, grievances, templates, overtime), activity
+    routes/          one blueprint per module, all under /api. Includes payroll, schedules/swaps/marketplace, enrollment documents, HR suite workflows (hire, expenses, analytics, signed document URLs), AI, chat, lines of business, payslip lookup, allowances, reconciliation, notifications, jobs, backups, and attendance door routes
+    services/        business rules plus remote_* writers (payroll, leave, attendance, HR suite, notifications, settings, users, corrections, door, excel), hr_analytics, employee_documents, egypt_payroll, pilot_payroll, supabase_schedules (roster list/edit/import + add/remove members), schedule_swaps, schedule_marketplace, enrollment_documents, ai/*, payroll_locks, background_jobs, supabase_repo / supabase_signed_url, Auth, backups, reconciliation
     utils/           validation, CSV, files, pagination
   database/          local hr_system.db for tests / fallback
   backups/           SQLite backup copies when created through the API
-  scripts/           operation smoke, temporary-password reset, sample seed, payslip stress
-  tests/             pytest (TESTING=1 uses SQLite only), including payroll readiness / finance pilot / statutory / concurrency / enrollment / marketplace suites
+  scripts/           operation smoke, temporary-password reset, PayCare AI verification, sample seed, payslip stress
+  tests/             pytest (TESTING=1 uses SQLite only), including payroll readiness / finance pilot / statutory / concurrency / enrollment / marketplace / HR expansion / document security / AI suites
   config.py
   init_admin.py
   run.py
@@ -1143,13 +1239,16 @@ backend/
 frontend/
   src/
     components/      sidebar, top bar with notifications, forms, tables, dialogs
-    context/         signed-in user, toasts, confirmation
+    context/         signed-in user, toasts, confirmation, page translate
     layouts/         the shell around every signed-in page
-    pages/           one page per module, including DocumentsHub (enrollment), leave, the leave calendar, Applications, expanded people modules (grievances, sites, workforce, equipment, cases, schedule templates), the Supabase roster with add/remove membership + named + marketplace exchanges, lines of business, payroll and the agent payslip, allowances, reconciliation, the discrepancy center, Notifications, and the temporary-password gate
-    services/        API client, formatting, and the payslip PDF
+    pages/           one page per module, including ExecutiveHrOverview, DocumentsHub (enrollment), AiAssistant / AiAdmin, Workplace Chat, leave, the leave calendar, Applications, expanded people modules (grievances, sites, workforce, equipment, cases, schedule templates), the Supabase roster with add/remove membership + named + marketplace exchanges, lines of business, payroll and the agent payslip, allowances, reconciliation, the discrepancy center, Notifications, Help, Email outbox, and the temporary-password gate
+    services/        API client, AI client, formatting, and the payslip PDF
     styles/          the navy, white, and cyan theme
+deploy/
+  build_release.sh   coordinated pytest subset + frontend production build
+  nginx-hr.conf.example
 supabase/
-  migrations/        cutover, exclusive Super Admin, schedule swaps + marketplace, enrollment documents, HRID format, concurrency guards / locks / jobs / row_version
-docs/                administrator, deployment, recovery, cutover, payroll calculation / audit, schedule marketplace, enrollment, concurrency audit, operation mode, security audit, and supabase-readiness notes
+  migrations/        cutover, exclusive Super Admin, schedule swaps + marketplace, enrollment documents, HRID format, concurrency guards / locks / jobs / row_version, help/theme/email, AI tables, HR management expansion, RLS deny-client harden
+docs/                administrator, deployment, recovery, cutover, HR expansion verification, payroll calculation / audit, schedule marketplace, enrollment, concurrency audit, PayCare AI verification, operation mode, security audit, and supabase-readiness notes
 README.md
 ```
